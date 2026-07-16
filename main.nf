@@ -387,18 +387,19 @@ workflow {
     cleanup_completion_inputs,
     keepImportantEnabled()
   )
-}
 
-// Per-sample provenance: after the run, reconstruct the exact resolved shell
-// command of every task (from its work dir's .command.sh) and write one log per
-// sample into <outdir>/<sample>/stats/. Runs on the host after KEEP_IMPORTANT_OUTPUTS,
-// which preserves each sample's stats/ dir.
-workflow.onComplete {
-  try {
-    writePerSampleCommandLogs()
-  }
-  catch (Exception e) {
-    println "[commands-log] Skipped per-sample command logs: ${e.message}"
+  // Per-sample provenance: after the run, reconstruct the exact resolved shell
+  // command of every task (from its work dir's .command.sh) and write one log per
+  // sample into <outdir>/<sample>/stats/. Runs on the host after KEEP_IMPORTANT_OUTPUTS,
+  // which preserves each sample's stats/ dir. Registered from inside the workflow
+  // body because the new Nextflow parser forbids bare top-level statements.
+  workflow.onComplete {
+    try {
+      writePerSampleCommandLogs()
+    }
+    catch (Exception e) {
+      println "[commands-log] Skipped per-sample command logs: ${e.message}"
+    }
   }
 }
 

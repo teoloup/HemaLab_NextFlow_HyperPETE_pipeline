@@ -453,18 +453,18 @@ def writePerSampleCommandLogs() {
       body = cmdFile.text.trim()
     }
     else {
-      missing++
+      missing = missing + 1
       body = "(.command.sh not found in ${workdir})"
     }
 
-    def entry = new StringBuilder()
-    entry << ('#' * 78) << '\n'
-    entry << "# process : ${name}\n"
-    entry << "# tag     : ${tag ?: '-'}\n"
-    entry << "# workdir : ${workdir}\n"
-    entry << ('#' * 78) << '\n'
-    entry << body << '\n\n'
-    logs[sample] << entry.toString()
+    def bar = '#'.multiply(78)
+    def entry = bar + '\n' +
+                "# process : ${name}\n" +
+                "# tag     : ${tag ?: '-'}\n" +
+                "# workdir : ${workdir}\n" +
+                bar + '\n' +
+                body + '\n\n'
+    logs[sample] << entry
   }
 
   logs.each { sample, entries ->

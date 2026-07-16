@@ -100,7 +100,65 @@ description: "Links to the Nextflow execution reports generated for this run."
         )
 
 
+def _extract_version(raw_lines):
+    non_empty = [line.strip() for line in raw_lines if line.strip()]
+    for line in non_empty:
+        if any(ch.isdigit() for ch in line):
+            return line
+    if non_empty:
+        return non_empty[0]
+    return "see digest"
+
+
+def collect_software_versions():
+    tools = []
+    for path in sorted(glob.glob("multiqc_inputs/versions/*.txt")):
+        tool = os.path.basename(path).replace(".txt", "")
+        image = ""
+        raw_lines = []
+        in_raw = False
+        try:
+            with open(path) as handle:
+                for line in handle:
+                    stripped = line.rstrip("\n")
+                    if stripped == "RAW_BEGIN":
+                        in_raw = True
+                        continue
+                    if stripped == "RAW_END":
+                        in_raw = False
+                        continue
+                    if in_raw:
+                        raw_lines.append(stripped)
+                    elif stripped.startswith("TOOL\t"):
+                        tool = stripped.split("\t", 1)[1].strip()
+                    elif stripped.startswith("IMAGE\t"):
+                        image = stripped.split("\t", 1)[1].strip()
+        except Exception:
+            continue
+        tools.append((tool, _extract_version(raw_lines), image))
+    return tools
+
+
+def write_software_versions(tools):
+    if not tools:
+        return
+
+    os.makedirs("multiqc_inputs/versions_custom", exist_ok=True)
+    with open("multiqc_inputs/versions_custom/software_versions_mqc.tsv", "w") as out:
+        out.write('# id: "software_versions"\n')
+        out.write('# section_name: "Software Versions"\n')
+        out.write(
+            '# description: "Tool versions captured at runtime inside each pinned '
+            'container image. The container column is the immutable digest used for this run."\n'
+        )
+        out.write('# plot_type: "table"\n')
+        out.write("Tool\tVersion\tContainer (pinned digest)\n")
+        for tool, version, image in sorted(tools):
+            out.write(f"{tool}\t{version}\t{image}\n")
+
+
 if __name__ == "__main__":
     rows, metrics = collect_gencore_rows()
     write_gencore_table(rows, metrics)
     write_pipeline_links()
+    write_software_versions(collect_software_versions())

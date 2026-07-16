@@ -54,6 +54,7 @@ include { MAKE_VCF_LIST } from './modules/make_vcf_list'
 include { MARK_ARTIFACTS } from './modules/mark_artifacts'
 include { MULTIQC } from './modules/multiqc'
 include { KEEP_IMPORTANT_OUTPUTS } from './modules/keep_important_outputs'
+include { TOOL_VERSION } from './modules/tool_version'
 
 workflow {
   validate_params()
@@ -67,6 +68,33 @@ workflow {
   cnvkit_ref_ch = Channel.value(file(params.cnvkit_reference))
   multiqc_config_ch = Channel.value(file(multiqc_config_path()))
   multiqc_custom_script_ch = Channel.value(file("${baseDir}/bin/gencore_multiqc_custom.py"))
+
+  // Probe each pinned image once for its tool version. Images are single-sourced
+  // from params.containers (conf/containers.config); only the version command lives here.
+  def version_commands = [
+    fastp        : 'fastp --version',
+    fastqc       : 'fastqc --version',
+    bwa          : "bwa 2>&1 | grep -i '^Version'",
+    samtools     : 'samtools --version',
+    mosdepth     : 'mosdepth --version',
+    gencore      : 'gencore --version 2>&1',
+    gatk         : 'gatk --version',
+    bcftools     : 'bcftools --version',
+    vardict      : 'VarDict --version 2>&1 | head -n 5',
+    python_custom: 'python --version 2>&1',
+    annovar      : 'table_annovar.pl 2>&1 | grep -i version | head -n 1',
+    htslib       : 'bgzip --version 2>&1 | head -n 1',
+    cnvkit       : 'cnvkit.py version',
+    multiqc      : 'multiqc --version'
+  ]
+
+  version_probe_ch = Channel.fromList(
+    version_commands.collect { tool, cmd ->
+      tuple(tool, params.containers[tool], cmd)
+    }
+  )
+  TOOL_VERSION(version_probe_ch)
+  tool_versions_collected = TOOL_VERSION.out.version.collect()
 
   read_pairs_ch = Channel
     .fromFilePairs("${params.fastq_dir}/*_R{1,2}*.fastq.gz", flat: true)
@@ -338,6 +366,7 @@ workflow {
     GENCORE_UMI2.out.stats.flatten().collect(),
     GENCORE_STRICT.out.stats.flatten().collect(),
     multiqc_completion_inputs,
+    tool_versions_collected,
     multiqc_config_ch,
     multiqc_custom_script_ch
   )
@@ -358,6 +387,99 @@ workflow {
     cleanup_completion_inputs,
     keepImportantEnabled()
   )
+}
+
+// Per-sample provenance: after the run, reconstruct the exact resolved shell
+// command of every task (from its work dir's .command.sh) and write one log per
+// sample into <outdir>/<sample>/stats/. Runs on the host after KEEP_IMPORTANT_OUTPUTS,
+// which preserves each sample's stats/ dir.
+workflow.onComplete {
+  try {
+    writePerSampleCommandLogs()
+  }
+  catch (Exception e) {
+    println "[commands-log] Skipped per-sample command logs: ${e.message}"
+  }
+}
+
+def writePerSampleCommandLogs() {
+  def traceFile = file("${params.outdir}/pipeline_info/execution_trace.txt")
+  if (!traceFile.exists()) {
+    println "[commands-log] Trace file not found (${traceFile}); command logs not written."
+    return
+  }
+  if (params.cleanup_work) {
+    println "[commands-log] cleanup_work=true removes task work dirs; .command.sh may be gone and logs incomplete."
+  }
+
+  def lines = traceFile.readLines()
+  if (lines.size() < 2) {
+    return
+  }
+
+  def header = lines[0].split('\t')
+  def nameIdx = header.findIndexOf { it.trim() == 'name' }
+  def workdirIdx = header.findIndexOf { it.trim() == 'workdir' }
+  if (nameIdx < 0 || workdirIdx < 0) {
+    println "[commands-log] Trace lacks 'name'/'workdir' columns; command logs not written."
+    return
+  }
+
+  def logs = [:].withDefault { [] }   // sample -> ordered list of entry strings
+  def missing = 0
+
+  lines.drop(1).each { line ->
+    if (!line?.trim()) return
+    def cols = line.split('\t')
+    if (cols.size() <= Math.max(nameIdx, workdirIdx)) return
+
+    def name = cols[nameIdx].trim()
+    def workdir = cols[workdirIdx].trim()
+    if (!workdir) return
+
+    def tag = null
+    def matcher = (name =~ /\(([^)]*)\)/)
+    if (matcher.find()) {
+      tag = matcher.group(1).trim()
+    }
+    def sample = (tag && tag != 'null') ? tag.split(':')[0].trim() : 'cohort'
+    if (!sample || sample == 'null') {
+      sample = 'cohort'
+    }
+
+    def cmdFile = file("${workdir}/.command.sh")
+    def body
+    if (cmdFile.exists()) {
+      body = cmdFile.text.trim()
+    }
+    else {
+      missing++
+      body = "(.command.sh not found in ${workdir})"
+    }
+
+    def entry = new StringBuilder()
+    entry << ('#' * 78) << '\n'
+    entry << "# process : ${name}\n"
+    entry << "# tag     : ${tag ?: '-'}\n"
+    entry << "# workdir : ${workdir}\n"
+    entry << ('#' * 78) << '\n'
+    entry << body << '\n\n'
+    logs[sample] << entry.toString()
+  }
+
+  logs.each { sample, entries ->
+    def statsDir = file("${params.outdir}/${sample}/stats")
+    statsDir.mkdirs()
+    def outFile = file("${statsDir}/${sample}_pipeline_commands.log")
+    outFile.text = "# Resolved shell commands for sample '${sample}'\n" +
+                   "# Run: ${workflow.runName}  |  completed: ${workflow.complete}\n\n" +
+                   entries.join('')
+    println "[commands-log] Wrote ${outFile}"
+  }
+
+  if (missing > 0) {
+    println "[commands-log] ${missing} task(s) had no .command.sh (work dir removed?); those entries are placeholders."
+  }
 }
 
 def validate_params() {

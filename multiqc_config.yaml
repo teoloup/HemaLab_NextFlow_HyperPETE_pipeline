@@ -12,5 +12,6 @@ general_stats_coverage_hidden: []
 
 custom_content:
   order:
+    - software_versions
     - pipeline_reports
     - gencore_summary

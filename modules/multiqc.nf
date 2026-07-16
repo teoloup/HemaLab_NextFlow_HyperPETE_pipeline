@@ -15,6 +15,7 @@ process MULTIQC {
   path gencore_umi2_stats, stageAs: "multiqc_inputs/gencore_umi2/*"
   path gencore_strict_stats, stageAs: "multiqc_inputs/gencore_strict/*"
   path completion_inputs, stageAs: "pipeline_done/*"
+  path tool_versions, stageAs: "multiqc_inputs/versions/*"
   path multiqc_config
   path custom_content_script
 

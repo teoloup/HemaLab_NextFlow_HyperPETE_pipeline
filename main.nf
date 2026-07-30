@@ -2,6 +2,67 @@
 
 nextflow.enable.dsl = 2
 
+if (params.help) {
+  log.info """
+  ============================================================
+   HemaLab HyperPETE Hematology Pipeline
+  ============================================================
+  Usage:
+    nextflow run main.nf [options] -profile <profile>
+
+  Required arguments:
+    --fastq_dir            Directory with paired FASTQ files (*_R1/_R2*.fastq.gz)
+    --bed_file             Target regions BED file
+    --ref_file             Reference FASTA (expects .amb .ann .bwt .pac .sa .fai and a .dict alongside it)
+    --annovar_dbs_dir      ANNOVAR humandb directory
+    --pon_umi2             Panel of Normals VCF for UMI2 mode (needs matching .tbi or .idx)
+    --pon_umi4             Panel of Normals VCF for UMI4/strict mode (needs matching .tbi or .idx)
+    --germline_resource    Germline resource VCF, e.g. gnomAD (needs matching .tbi or .idx)
+    --cnvkit_reference     CNVkit reference .cnn file
+
+  Optional arguments:
+    --outdir               Output directory (default: results)
+    --work_dir             Nextflow work directory (default: <outdir>/work)
+    --cleanup_work         Delete work directory after a successful run (default: false)
+    --keep_important       Keep only curated key outputs, prune the rest (default: false)
+    --multiqc_config       Path to a custom MultiQC config (default: bundled multiqc_config.yaml)
+    --ref_dict             Sequence dictionary (default: derived from --ref_file by replacing .fa/.fasta with .dict)
+    --umi_thr              UMI grouping threshold passed to gencore (default: 2)
+    --publish_mode         Nextflow publishDir mode (default: copy)
+
+  Execution profiles (-profile):
+    docker | singularity | apptainer | slurm   (combine, e.g. -profile singularity,slurm)
+
+  Params file:
+    Instead of passing every --option, point at a YAML params file with -params-file.
+    assets/default.hpc.params.yml holds this pipeline's default HPC reference paths
+    (bed, reference genome, PoN, germline resource, CNVkit reference) — copy it,
+    adjust paths for your environment, and override just what differs per run:
+
+    nextflow run main.nf \\
+      -profile singularity,slurm \\
+      -params-file assets/default.hpc.params.yml \\
+      --fastq_dir /data/fastq \\
+      --outdir /path/to/results
+
+    assets/params.example.yml is a bare template with no site-specific paths filled in.
+
+  Example (all options on the command line):
+    nextflow run main.nf \\
+      --fastq_dir /data/fastq \\
+      --bed_file /refs/panel.bed \\
+      --ref_file /refs/genome.fa \\
+      --annovar_dbs_dir /refs/annovar/humandb \\
+      --pon_umi2 /refs/pon_umi2.vcf.gz \\
+      --pon_umi4 /refs/pon_umi4.vcf.gz \\
+      --germline_resource /refs/af-only-gnomad.vcf.gz \\
+      --cnvkit_reference /refs/cnvkit_reference.cnn \\
+      -profile singularity,slurm
+  ============================================================
+  """.stripIndent()
+  System.exit(0)
+}
+
 include { FASTP } from './modules/fastp'
 include { FASTQC as FASTQC_RAW } from './modules/fastqc'
 include { FASTQC as FASTQC_TRIMMED } from './modules/fastqc'

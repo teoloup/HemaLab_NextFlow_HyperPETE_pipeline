@@ -18,7 +18,7 @@ This is the DSL2 Nextflow implementation of the HyperPETE hematology workflow.
 ```bash
 nextflow run main.nf \
   -profile docker \
-  -params-file assets/params.hpc.example.yml \
+  -params-file assets/default.hpc.params.yml \
   --fastq_dir /path/to/fastqs \
   --outdir /path/to/results \
   --cleanup_work false \

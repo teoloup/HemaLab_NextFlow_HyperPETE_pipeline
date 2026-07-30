@@ -1,0 +1,10 @@
+work/
+.nextflow*
+results/
+containers/*/.pytest_cache/
+containers/*/__pycache__/
+*.log
+*.trace
+*.timeline.html
+*.report.html
+*.dag.html

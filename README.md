@@ -78,7 +78,7 @@ dot -Tpng docs/pipeline_overview.dot -o docs/pipeline_overview.png
 
 ## Important Output Cleanup
 
-Use `--keep-important true` to prune each sample directory after a successful run. The cleanup keeps the final annotated CSV, final merged VCF, normalized caller VCFs and indexes, RG BAMs and indexes, Mutect bamouts, `stats/`, `cnvkit/`, and `stout_sterr/`.
+Use `--keep-important true` to prune each sample directory after a successful run. The cleanup keeps the final annotated CSV, final merged VCF, normalized caller VCFs and indexes, RG BAMs and indexes, Mutect bamouts and their indexes, `stats/`, `cnvkit/`, and `stout_sterr/`.
 
 ## Containers
 

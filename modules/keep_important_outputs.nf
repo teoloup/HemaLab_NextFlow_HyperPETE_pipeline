@@ -64,9 +64,11 @@ EOF
       ! -name '*_006_filtered_strict_norm.vcf.gz' \\
       ! -name '*_006_filtered_strict_norm.vcf.gz.tbi' \\
       ! -name '*_006_Mutect_bamout.bam' \\
+      ! -name '*_006_Mutect_bamout.bam.bai' \\
       ! -name '*_norm_VarDict0.01.vcf.gz' \\
       ! -name '*_norm_VarDict0.01.vcf.gz.tbi' \\
       ! -name '*_006_Mutect_bamout_strict.bam' \\
+      ! -name '*_006_Mutect_bamout_strict.bam.bai' \\
       ! -name '*_005_RG.bam.bai' \\
       ! -name '*_005_RG.bam' \\
       ! -name '*_norm_VarDict0.01_strict.vcf.gz' \\

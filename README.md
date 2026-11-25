@@ -10,6 +10,8 @@ This is the DSL2 Nextflow implementation of the HyperPETE hematology workflow.
 - `conf/containers.config`: pinned container images.
 - `assets/`: example parameter files.
 - `bin/gencore_multiqc_custom.py`: small helper used to add GenCore and pipeline links to MultiQC.
+- `bin/merge_caller_vcfs.py`: merges the caller VCFs of both UMI modes into one VCF (Python standard library only).
+- `tests/`: unit tests for the merge script, run with `python3 -m unittest discover -s tests`.
 - `conf/local_test.config`: resource caps for workstation test runs (`-profile docker,local_test`).
 - `docs/pipeline_overview.dot`: simplified Graphviz overview of the workflow.
 - `multiqc_config.yaml`: MultiQC configuration.
@@ -28,7 +30,7 @@ nextflow run main.nf \
 
 Switch runtime with `-profile singularity` or `-profile apptainer`.
 
-## Variant Calling
+## Variant Calling and Merge
 
 Each UMI mode (umi2 and strict) is called with three callers:
 
@@ -36,13 +38,21 @@ Each UMI mode (umi2 and strict) is called with three callers:
 - **VarDict** at 1% allele fraction.
 - **LoFreq**: Viterbi realignment, sorting, Dindel indel qualities, then `lofreq call-parallel --call-indels` on the panel BED. GATK BQSR is not used because it is not recommended for small panels. With `--lofreq_dbsnp`, LoFreq also computes source quality while ignoring known SNPs.
 
+All caller VCFs go through `bcftools norm -m -`, then `bin/merge_caller_vcfs.py` merges the six VCFs of a sample into `<sample>_umi2_and_strict_merged.vcf`. Records are matched on CHROM, POS, REF and ALT; variants that callers write differently, such as complex VarDict calls, are not matched. The merged record keeps everything and adds comparable summaries:
+
+- `FORMAT GT:AD:AF:DP:SB` come first: means across the callers of the umi2 mode, or strict if umi2 did not call the variant (`INFO/CORE_MODE`). AF is alt / (ref + alt) from each caller's counts.
+- `U2_*` and `ST_*` FORMAT fields hold the same means per UMI mode, plus a strand odds ratio (`SOR`).
+- `MT_U2_*`, `VD_U2_*`, `LF_U2_*` (and `_ST_` for strict) hold each caller's harmonised AD, VAF, DP, SB and SOR, all its native FORMAT and INFO fields, its FILTER and its QUAL.
+- `INFO/CALLERS`, `NCALLERS`, `NPASS` and their per-mode versions say who called the variant and who passed it. `INFO/MPOS` is the mean read position of Mutect2 MPOS and VarDict PMEAN.
+- `FILTER` is `PASS` when at least `--min_pass_callers` callers (default 2) report PASS in some UMI mode, unless a caller applied a filter in `--veto_filters`. The default veto list is Mutect2's `germline` and `panel_of_normals`, which VarDict and LoFreq cannot check; a vetoed record shows those filters, as the old merge did. Without enough passing callers, `FILTER` is `LowCallerSupport` followed by the filters the callers applied.
+
 ## Optional Stages
 
 Every stage runs by default. These switches turn stages off:
 
 | Switch | Effect |
 |---|---|
-| `--skip_lofreq` | No LoFreq calls |
+| `--skip_lofreq` | Merge Mutect2 and VarDict only |
 | `--skip_cnvkit` | No CNVkit; `--cnvkit_reference` is not needed |
 | `--skip_annotation` | No ANNOVAR, add_dpaf or stats summary; `--annovar_dbs_dir` is not needed |
 | `--skip_mark_artifacts` | No cohort artifact marking |

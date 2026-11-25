@@ -38,13 +38,8 @@ include { LOFREQ_CALL as LOFREQ_UMI2 } from './modules/lofreq_call'
 include { LOFREQ_CALL as LOFREQ_STRICT } from './modules/lofreq_call'
 include { BCFTOOLS_NORM as NORM_LOFREQ_UMI2 } from './modules/bcftools_norm'
 include { BCFTOOLS_NORM as NORM_LOFREQ_STRICT } from './modules/bcftools_norm'
-include { MERGE2VCFS as MERGE_CALLERS_UMI2 } from './modules/merge2vcfs'
-include { MERGE2VCFS as MERGE_CALLERS_STRICT } from './modules/merge2vcfs'
-include { MERGE2VCFS as MERGE_UMIS } from './modules/merge2vcfs'
-include { SORT_VCF as SORT_MERGED_UMI2 } from './modules/sort_vcf'
-include { SORT_VCF as SORT_MERGED_STRICT } from './modules/sort_vcf'
+include { MERGE_CALLER_VCFS } from './modules/merge_caller_vcfs'
 include { SORT_VCF as SORT_MERGED_UMIS } from './modules/sort_vcf'
-include { BGZIP_TABIX as BGZIP_CALLER_MERGE } from './modules/bgzip_tabix'
 include { BGZIP_TABIX as BGZIP_FINAL_MERGE } from './modules/bgzip_tabix'
 include { ANNOVAR_CONVERT as CONVERT_FINAL } from './modules/annovar_convert'
 include { ANNOVAR_CONVERT as CONVERT_MARKED } from './modules/annovar_convert'
@@ -80,6 +75,7 @@ workflow {
   def cnvkit_ref_ch = params.skip_cnvkit ? channel.empty() : channel.value(file(params.cnvkit_reference))
   // dbSNP is optional: with it, LoFreq computes source quality while ignoring known SNPs.
   def lofreq_dbsnp_ch = params.lofreq_dbsnp ? channel.value(indexed_vcf_bundle(params.lofreq_dbsnp, 'lofreq_dbsnp')) : channel.value([])
+  def merge_script_ch = channel.value(file("${baseDir}/bin/merge_caller_vcfs.py"))
   multiqc_config_ch = Channel.value(file(multiqc_config_path()))
   multiqc_custom_script_ch = Channel.value(file("${baseDir}/bin/gencore_multiqc_custom.py"))
 
@@ -290,6 +286,13 @@ workflow {
     ref_bundle_ch
   )
 
+  // Normalised caller VCFs to merge, labelled CALLER:MODE.
+  def caller_vcfs_ch = channel.empty()
+    .mix(NORM_MUTECT_UMI2.out.vcf.map { sample_id, vcf, tbi, mode -> tuple(sample_id, 'Mutect:umi2', vcf) })
+    .mix(NORM_VARDICT_UMI2.out.vcf.map { sample_id, vcf, tbi, mode -> tuple(sample_id, 'VarDict:umi2', vcf) })
+    .mix(NORM_MUTECT_STRICT.out.vcf.map { sample_id, vcf, tbi, mode -> tuple(sample_id, 'Mutect:strict', vcf) })
+    .mix(NORM_VARDICT_STRICT.out.vcf.map { sample_id, vcf, tbi, mode -> tuple(sample_id, 'VarDict:strict', vcf) })
+
   if (!params.skip_lofreq) {
     LOFREQ_UMI2(
       INDEX_RG_UMI2.out.indexed_bam.map { sample_id, bam, bai ->
@@ -319,48 +322,35 @@ workflow {
       },
       ref_bundle_ch
     )
+    caller_vcfs_ch = caller_vcfs_ch
+      .mix(NORM_LOFREQ_UMI2.out.vcf.map { sample_id, vcf, tbi, mode -> tuple(sample_id, 'LoFreq:umi2', vcf) })
+      .mix(NORM_LOFREQ_STRICT.out.vcf.map { sample_id, vcf, tbi, mode -> tuple(sample_id, 'LoFreq:strict', vcf) })
   }
 
-  MERGE_CALLERS_UMI2(
-    NORM_MUTECT_UMI2.out.vcf
-      .join(NORM_VARDICT_UMI2.out.vcf)
-      .map { sample_id, mutect_vcf, mutect_tbi, mutect_mode, vardict_vcf, vardict_tbi, vardict_mode ->
-        tuple(sample_id, mutect_vcf, 'Mutect', vardict_vcf, 'VarDict', 'both_callers', "${sample_id}_Merged_vcfs.vcf")
-      }
-  )
-  MERGE_CALLERS_STRICT(
-    NORM_MUTECT_STRICT.out.vcf
-      .join(NORM_VARDICT_STRICT.out.vcf)
-      .map { sample_id, mutect_vcf, mutect_tbi, mutect_mode, vardict_vcf, vardict_tbi, vardict_mode ->
-        tuple(sample_id, mutect_vcf, 'Mutect', vardict_vcf, 'VarDict', 'both_callers_strict', "${sample_id}_Merged_vcfs_strict.vcf")
-      }
-  )
-
-  SORT_MERGED_UMI2(
-    MERGE_CALLERS_UMI2.out.vcf.map { sample_id, vcf ->
-      tuple(sample_id, vcf, "${sample_id}_Merged_sorted_vcfs.vcf")
-    }
-  )
-  SORT_MERGED_STRICT(
-    MERGE_CALLERS_STRICT.out.vcf.map { sample_id, vcf ->
-      tuple(sample_id, vcf, "${sample_id}_Merged_sorted_vcfs_strict.vcf")
-    }
-  )
-
-  MERGE_UMIS(
-    SORT_MERGED_UMI2.out.vcf
-      .join(SORT_MERGED_STRICT.out.vcf)
-      .map { sample_id, umi2_vcf, strict_vcf ->
-        tuple(sample_id, umi2_vcf, 'UMI2', strict_vcf, 'UMI_strict', 'both_umis', "${sample_id}_umi2_and_strict_merged.vcf")
-      }
+  // One merge of all callers and both UMI modes. The input order sets which
+  // mode fills the core GT:AD:AF:DP:SB values, so umi2 goes first.
+  def merge_order = ['Mutect:umi2', 'VarDict:umi2', 'LoFreq:umi2', 'Mutect:strict', 'VarDict:strict', 'LoFreq:strict']
+  def n_caller_vcfs = params.skip_lofreq ? 4 : 6
+  MERGE_CALLER_VCFS(
+    caller_vcfs_ch
+      .groupTuple(size: n_caller_vcfs)
+      .map { sample_id, labels, vcfs ->
+        def pairs = [labels, vcfs].transpose().sort { pair -> merge_order.indexOf(pair[0]) }
+        tuple(
+          sample_id,
+          pairs.collect { pair -> "${pair[0]}:${pair[1].getName()}" },
+          pairs.collect { pair -> pair[1] },
+          "${sample_id}_umi2_and_strict_merged.vcf"
+        )
+      },
+    merge_script_ch
   )
   SORT_MERGED_UMIS(
-    MERGE_UMIS.out.vcf.map { sample_id, vcf ->
+    MERGE_CALLER_VCFS.out.vcf.map { sample_id, vcf ->
       tuple(sample_id, vcf, "${sample_id}_umi2_and_strict_merged_sorted.vcf")
     }
   )
 
-  BGZIP_CALLER_MERGE(SORT_MERGED_UMI2.out.vcf)
   BGZIP_FINAL_MERGE(SORT_MERGED_UMIS.out.vcf)
 
   // Outputs of optional stages. They stay empty when a stage is switched off.
@@ -602,10 +592,12 @@ def helpMessage() {
     --cnvkit_reference     CNVkit reference .cnn file (not needed with --skip_cnvkit)
 
   Variant calling:
+    --min_pass_callers     Callers that must report PASS for the merged FILTER=PASS (default: 2)
+    --veto_filters         Caller filters that block PASS anyway (default: germline,panel_of_normals)
     --lofreq_dbsnp         dbSNP VCF for LoFreq source quality (optional, needs .tbi)
 
   Optional stages (all run by default):
-    --skip_lofreq          Do not run LoFreq
+    --skip_lofreq          Do not run LoFreq (the merge then uses Mutect2 and VarDict only)
     --skip_cnvkit          Do not run CNVkit
     --skip_annotation      Do not run ANNOVAR, add_dpaf or the stats summary
     --skip_mark_artifacts  Do not run cohort artifact marking

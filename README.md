@@ -30,10 +30,11 @@ Switch runtime with `-profile singularity` or `-profile apptainer`.
 
 ## Variant Calling
 
-Each UMI mode (umi2 and strict) is called with two callers:
+Each UMI mode (umi2 and strict) is called with three callers:
 
 - **Mutect2**, tumor-only with the mode's panel of normals and the germline resource. Mutect2 also writes F1R2 counts; `LearnReadOrientationModel` turns them into priors that `FilterMutectCalls` uses (`--ob-priors`).
 - **VarDict** at 1% allele fraction.
+- **LoFreq**: Viterbi realignment, sorting, Dindel indel qualities, then `lofreq call-parallel --call-indels` on the panel BED. GATK BQSR is not used because it is not recommended for small panels. With `--lofreq_dbsnp`, LoFreq also computes source quality while ignoring known SNPs.
 
 ## Optional Stages
 
@@ -41,6 +42,7 @@ Every stage runs by default. These switches turn stages off:
 
 | Switch | Effect |
 |---|---|
+| `--skip_lofreq` | No LoFreq calls |
 | `--skip_cnvkit` | No CNVkit; `--cnvkit_reference` is not needed |
 | `--skip_annotation` | No ANNOVAR, add_dpaf or stats summary; `--annovar_dbs_dir` is not needed |
 | `--skip_mark_artifacts` | No cohort artifact marking |
@@ -122,7 +124,7 @@ dot -Tpng docs/pipeline_overview.dot -o docs/pipeline_overview.png
 
 ## Important Output Cleanup
 
-Use `--keep-important true` to prune each sample directory after a successful run. The cleanup keeps the final annotated CSV, final merged VCF, normalized caller VCFs and indexes, RG BAMs and indexes, Mutect bamouts and their indexes, `stats/`, `cnvkit/`, and `stout_sterr/`.
+Use `--keep-important true` to prune each sample directory after a successful run. The cleanup keeps the final annotated CSV, final merged VCF, normalized caller VCFs (Mutect2, VarDict, LoFreq) and indexes, RG BAMs and indexes, Mutect bamouts and their indexes, `stats/`, `cnvkit/`, and `stout_sterr/`.
 
 ## Containers
 

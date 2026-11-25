@@ -75,6 +75,10 @@ EOF
       ! -name '*_norm_VarDict0.01_strict.vcf.gz.tbi' \\
       ! -name '*_005_RG_strict.bam.bai' \\
       ! -name '*_005_RG_strict.bam' \\
+      ! -name '*_norm_LoFreq.vcf.gz' \\
+      ! -name '*_norm_LoFreq.vcf.gz.tbi' \\
+      ! -name '*_norm_LoFreq_strict.vcf.gz' \\
+      ! -name '*_norm_LoFreq_strict.vcf.gz.tbi' \\
       -print0 | while IFS= read -r -d '' path_to_remove; do
         echo "REMOVE \${path_to_remove}" >> keep_important_cleanup.log
         rm -rf -- "\${path_to_remove}"

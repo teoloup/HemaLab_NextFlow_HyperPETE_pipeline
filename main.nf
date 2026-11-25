@@ -34,6 +34,10 @@ include { BCFTOOLS_NORM as NORM_VARDICT_UMI2 } from './modules/bcftools_norm'
 include { BCFTOOLS_NORM as NORM_VARDICT_STRICT } from './modules/bcftools_norm'
 include { VARDICT as VARDICT_UMI2 } from './modules/vardict'
 include { VARDICT as VARDICT_STRICT } from './modules/vardict'
+include { LOFREQ_CALL as LOFREQ_UMI2 } from './modules/lofreq_call'
+include { LOFREQ_CALL as LOFREQ_STRICT } from './modules/lofreq_call'
+include { BCFTOOLS_NORM as NORM_LOFREQ_UMI2 } from './modules/bcftools_norm'
+include { BCFTOOLS_NORM as NORM_LOFREQ_STRICT } from './modules/bcftools_norm'
 include { MERGE2VCFS as MERGE_CALLERS_UMI2 } from './modules/merge2vcfs'
 include { MERGE2VCFS as MERGE_CALLERS_STRICT } from './modules/merge2vcfs'
 include { MERGE2VCFS as MERGE_UMIS } from './modules/merge2vcfs'
@@ -74,6 +78,8 @@ workflow {
   // Inputs of optional stages are only resolved when the stage runs.
   def annovar_dbs_ch = params.skip_annotation ? channel.empty() : channel.value(file(params.annovar_dbs_dir))
   def cnvkit_ref_ch = params.skip_cnvkit ? channel.empty() : channel.value(file(params.cnvkit_reference))
+  // dbSNP is optional: with it, LoFreq computes source quality while ignoring known SNPs.
+  def lofreq_dbsnp_ch = params.lofreq_dbsnp ? channel.value(indexed_vcf_bundle(params.lofreq_dbsnp, 'lofreq_dbsnp')) : channel.value([])
   multiqc_config_ch = Channel.value(file(multiqc_config_path()))
   multiqc_custom_script_ch = Channel.value(file("${baseDir}/bin/gencore_multiqc_custom.py"))
 
@@ -89,6 +95,7 @@ workflow {
     gatk         : 'gatk --version',
     bcftools     : 'bcftools --version',
     vardict      : 'VarDict --version 2>&1 | head -n 5',
+    lofreq       : 'lofreq version 2>&1 | head -n 1',
     python_custom: 'python --version 2>&1',
     annovar      : 'table_annovar.pl 2>&1 | grep -i version | head -n 1',
     htslib       : 'bgzip --version 2>&1 | head -n 1',
@@ -101,6 +108,7 @@ workflow {
   if (params.skip_cnvkit) { skipped_tools << 'cnvkit' }
   if (params.skip_annotation) { skipped_tools << 'annovar' }
   if (params.skip_multiqc) { skipped_tools << 'multiqc' }
+  if (params.skip_lofreq) { skipped_tools << 'lofreq' }
 
   version_probe_ch = Channel.fromList(
     version_commands
@@ -281,6 +289,37 @@ workflow {
     },
     ref_bundle_ch
   )
+
+  if (!params.skip_lofreq) {
+    LOFREQ_UMI2(
+      INDEX_RG_UMI2.out.indexed_bam.map { sample_id, bam, bai ->
+        tuple(sample_id, bam, bai, 'umi2', "${sample_id}_LoFreq.vcf")
+      },
+      ref_bundle_ch,
+      bed_ch,
+      lofreq_dbsnp_ch
+    )
+    LOFREQ_STRICT(
+      INDEX_RG_STRICT.out.indexed_bam.map { sample_id, bam, bai ->
+        tuple(sample_id, bam, bai, 'strict', "${sample_id}_LoFreq_strict.vcf")
+      },
+      ref_bundle_ch,
+      bed_ch,
+      lofreq_dbsnp_ch
+    )
+    NORM_LOFREQ_UMI2(
+      LOFREQ_UMI2.out.vcf.map { sample_id, vcf, mode ->
+        tuple(sample_id, vcf, mode, "${sample_id}_norm_LoFreq.vcf.gz")
+      },
+      ref_bundle_ch
+    )
+    NORM_LOFREQ_STRICT(
+      LOFREQ_STRICT.out.vcf.map { sample_id, vcf, mode ->
+        tuple(sample_id, vcf, mode, "${sample_id}_norm_LoFreq_strict.vcf.gz")
+      },
+      ref_bundle_ch
+    )
+  }
 
   MERGE_CALLERS_UMI2(
     NORM_MUTECT_UMI2.out.vcf
@@ -562,7 +601,11 @@ def helpMessage() {
     --germline_resource    Germline resource VCF, e.g. gnomAD (needs matching .tbi or .idx)
     --cnvkit_reference     CNVkit reference .cnn file (not needed with --skip_cnvkit)
 
+  Variant calling:
+    --lofreq_dbsnp         dbSNP VCF for LoFreq source quality (optional, needs .tbi)
+
   Optional stages (all run by default):
+    --skip_lofreq          Do not run LoFreq
     --skip_cnvkit          Do not run CNVkit
     --skip_annotation      Do not run ANNOVAR, add_dpaf or the stats summary
     --skip_mark_artifacts  Do not run cohort artifact marking
@@ -649,6 +692,9 @@ def validate_params() {
   indexed_vcf_bundle_paths(params.pon_umi2, 'pon_umi2')
   indexed_vcf_bundle_paths(params.pon_umi4, 'pon_umi4')
   indexed_vcf_bundle_paths(params.germline_resource, 'germline_resource')
+  if (params.lofreq_dbsnp) {
+    indexed_vcf_bundle_paths(params.lofreq_dbsnp, 'lofreq_dbsnp')
+  }
 
   if (!params.skip_multiqc && !file(multiqc_config_path()).exists()) {
     error "MultiQC config path does not exist: ${multiqc_config_path()}"

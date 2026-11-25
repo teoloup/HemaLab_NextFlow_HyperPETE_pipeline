@@ -20,6 +20,18 @@ include { MOSDEPTH as MOSDEPTH_BEFORE } from './modules/mosdepth'
 include { MOSDEPTH as MOSDEPTH_AFTER } from './modules/mosdepth'
 include { GENCORE as GENCORE_UMI2 } from './modules/gencore'
 include { GENCORE as GENCORE_STRICT } from './modules/gencore'
+include { FGBIO_FASTQ_TO_BAM } from './modules/fgbio_fastq_to_bam'
+include { SAMTOOLS_FASTQ as FASTQ_RAW_FGBIO } from './modules/samtools_fastq'
+include { SAMTOOLS_FASTQ as FASTQ_CONSENSUS_FGBIO } from './modules/samtools_fastq'
+include { BWA_MEM_INTERLEAVED as BWA_RAW_FGBIO } from './modules/bwa_mem_interleaved'
+include { BWA_MEM_INTERLEAVED as BWA_CONSENSUS_FGBIO } from './modules/bwa_mem_interleaved'
+include { FGBIO_ZIPPER_BAMS as ZIPPER_RAW_FGBIO } from './modules/fgbio_zipper_bams'
+include { FGBIO_ZIPPER_BAMS as ZIPPER_CONSENSUS_FGBIO } from './modules/fgbio_zipper_bams'
+include { FGBIO_GROUP_READS_BY_UMI } from './modules/fgbio_group_reads_by_umi'
+include { FGBIO_COLLECT_DUPLEX_METRICS } from './modules/fgbio_collect_duplex_metrics'
+include { FGBIO_CALL_DUPLEX_CONSENSUS } from './modules/fgbio_call_duplex_consensus'
+include { FGBIO_FILTER_CONSENSUS as FILTER_CONSENSUS_UMI2 } from './modules/fgbio_filter_consensus'
+include { FGBIO_FILTER_CONSENSUS as FILTER_CONSENSUS_STRICT } from './modules/fgbio_filter_consensus'
 include { GATK_ADD_RG as ADD_RG_UMI2 } from './modules/gatk_add_rg'
 include { GATK_ADD_RG as ADD_RG_STRICT } from './modules/gatk_add_rg'
 include { GATK_MUTECT2 as MUTECT_UMI2 } from './modules/gatk_mutect2'
@@ -46,6 +58,8 @@ include { BCFTOOLS_NORM as NORM_LOFREQ_STRICT } from './modules/bcftools_norm'
 include { PREPARE_CALL_REGIONS } from './modules/prepare_call_regions'
 include { MANTA_TUMOR_ONLY as MANTA_UMI2 } from './modules/manta'
 include { MANTA_TUMOR_ONLY as MANTA_STRICT } from './modules/manta'
+include { CAP_BASE_QUALITY as CAP_QUALITY_UMI2 } from './modules/cap_base_quality'
+include { CAP_BASE_QUALITY as CAP_QUALITY_STRICT } from './modules/cap_base_quality'
 include { MARK_SV_ARTIFACTS as MARK_SV_ARTIFACTS_UMI2 } from './modules/mark_sv_artifacts'
 include { MARK_SV_ARTIFACTS as MARK_SV_ARTIFACTS_STRICT } from './modules/mark_sv_artifacts'
 include { BGZIP_TABIX as BGZIP_SV_MARKED } from './modules/bgzip_tabix'
@@ -86,6 +100,7 @@ workflow {
   def cnvkit_ref_ch = params.skip_cnvkit ? channel.empty() : channel.value(file(params.cnvkit_reference))
   def merge_script_ch = channel.value(file("${baseDir}/bin/merge_caller_vcfs.py"))
   def mark_sv_script_ch = channel.value(file("${baseDir}/bin/mark_sv_artifacts.py"))
+  def fgbio_umi_file_ch = params.consensus == 'fgbio' ? channel.value(file(params.fgbio_umi_file)) : channel.empty()
   multiqc_config_ch = Channel.value(file(multiqc_config_path()))
   multiqc_custom_script_ch = Channel.value(file("${baseDir}/bin/gencore_multiqc_custom.py"))
 
@@ -118,7 +133,8 @@ workflow {
   if (params.skip_multiqc) { skipped_tools << 'multiqc' }
   if (params.skip_lofreq) { skipped_tools << 'lofreq' }
   if (params.skip_manta) { skipped_tools << 'manta' }
-  if (!params.clip_overlaps) { skipped_tools << 'fgbio' }
+  if (params.consensus == 'fgbio') { skipped_tools << 'gencore' }
+  if (params.consensus != 'fgbio' && !params.clip_overlaps) { skipped_tools << 'fgbio' }
 
   version_probe_ch = Channel.fromList(
     version_commands
@@ -163,28 +179,103 @@ workflow {
     bed_ch
   )
 
-  GENCORE_UMI2(
-    INDEX_PRE_UMI.out.indexed_bam.map { sample_id, bam, bai ->
-      tuple(sample_id, bam, bai, 'umi2', "${sample_id}_003_umi_merged.bam", params.umi_thr, '')
-    },
-    ref_bundle_ch,
-    bed_ch
-  )
-  GENCORE_STRICT(
-    INDEX_PRE_UMI.out.indexed_bam.map { sample_id, bam, bai ->
-      tuple(sample_id, bam, bai, 'strict', "${sample_id}_003_umi_merged_strict.bam", 2, '--score_threshold=9 --ratio_threshold=0.9 --duplex_only')
-    },
-    ref_bundle_ch,
-    bed_ch
-  )
+  // UMI consensus, two BAMs per sample: umi2 (at least 2 reads per molecule)
+  // and strict (duplex only). gencore works on the trimmed, aligned reads;
+  // fgbio starts again from the raw FASTQs, because its read structure
+  // extracts the UMIs itself, and checks them against the 16 kit UMIs.
+  def consensus_umi2_ch = channel.empty()
+  def consensus_strict_ch = channel.empty()
+  def consensus_stats_umi2_ch = channel.empty()
+  def consensus_stats_strict_ch = channel.empty()
+  if (params.consensus == 'fgbio') {
+    FGBIO_FASTQ_TO_BAM(read_pairs_ch, fgbio_umi_file_ch)
+    FASTQ_RAW_FGBIO(
+      FGBIO_FASTQ_TO_BAM.out.bam.map { sample_id, ubam ->
+        tuple(sample_id, ubam, 'raw', "${sample_id}_fgbio_raw.fastq.gz")
+      }
+    )
+    BWA_RAW_FGBIO(
+      FASTQ_RAW_FGBIO.out.fastq.map { sample_id, fastq, mode ->
+        tuple(sample_id, fastq, mode, "${sample_id}_fgbio_raw.sam")
+      },
+      ref_bundle_ch
+    )
+    ZIPPER_RAW_FGBIO(
+      BWA_RAW_FGBIO.out.sam
+        .join(FGBIO_FASTQ_TO_BAM.out.bam)
+        .map { sample_id, sam, mode, ubam ->
+          tuple(sample_id, sam, ubam, mode, "${sample_id}_fgbio_mapped.bam")
+        },
+      ref_bundle_ch
+    )
+    FGBIO_GROUP_READS_BY_UMI(ZIPPER_RAW_FGBIO.out.bam)
+    FGBIO_COLLECT_DUPLEX_METRICS(FGBIO_GROUP_READS_BY_UMI.out.bam)
+    FGBIO_CALL_DUPLEX_CONSENSUS(FGBIO_GROUP_READS_BY_UMI.out.bam)
+    FASTQ_CONSENSUS_FGBIO(
+      FGBIO_CALL_DUPLEX_CONSENSUS.out.bam.map { sample_id, ubam ->
+        tuple(sample_id, ubam, 'consensus', "${sample_id}_fgbio_consensus.fastq.gz")
+      }
+    )
+    BWA_CONSENSUS_FGBIO(
+      FASTQ_CONSENSUS_FGBIO.out.fastq.map { sample_id, fastq, mode ->
+        tuple(sample_id, fastq, mode, "${sample_id}_fgbio_consensus.sam")
+      },
+      ref_bundle_ch
+    )
+    ZIPPER_CONSENSUS_FGBIO(
+      BWA_CONSENSUS_FGBIO.out.sam
+        .join(FGBIO_CALL_DUPLEX_CONSENSUS.out.bam)
+        .map { sample_id, sam, mode, ubam ->
+          tuple(sample_id, sam, ubam, mode, "${sample_id}_fgbio_consensus_mapped.bam")
+        },
+      ref_bundle_ch
+    )
+    FILTER_CONSENSUS_UMI2(
+      ZIPPER_CONSENSUS_FGBIO.out.bam.map { sample_id, bam ->
+        tuple(sample_id, bam, 'umi2', params.fgbio_umi2_filter, "${sample_id}_003_umi_merged.bam")
+      },
+      ref_bundle_ch
+    )
+    FILTER_CONSENSUS_STRICT(
+      ZIPPER_CONSENSUS_FGBIO.out.bam.map { sample_id, bam ->
+        tuple(sample_id, bam, 'strict', params.fgbio_strict_filter, "${sample_id}_003_umi_merged_strict.bam")
+      },
+      ref_bundle_ch
+    )
+    consensus_umi2_ch = FILTER_CONSENSUS_UMI2.out.bam
+    consensus_strict_ch = FILTER_CONSENSUS_STRICT.out.bam
+    consensus_stats_umi2_ch = FGBIO_FASTQ_TO_BAM.out.stats
+      .mix(FGBIO_GROUP_READS_BY_UMI.out.stats)
+      .mix(FGBIO_CALL_DUPLEX_CONSENSUS.out.stats)
+    consensus_stats_strict_ch = FGBIO_COLLECT_DUPLEX_METRICS.out.stats
+  } else {
+    GENCORE_UMI2(
+      INDEX_PRE_UMI.out.indexed_bam.map { sample_id, bam, bai ->
+        tuple(sample_id, bam, bai, 'umi2', "${sample_id}_003_umi_merged.bam", params.umi_thr, '')
+      },
+      ref_bundle_ch,
+      bed_ch
+    )
+    GENCORE_STRICT(
+      INDEX_PRE_UMI.out.indexed_bam.map { sample_id, bam, bai ->
+        tuple(sample_id, bam, bai, 'strict', "${sample_id}_003_umi_merged_strict.bam", 2, '--score_threshold=9 --ratio_threshold=0.9 --duplex_only')
+      },
+      ref_bundle_ch,
+      bed_ch
+    )
+    consensus_umi2_ch = GENCORE_UMI2.out.bam
+    consensus_strict_ch = GENCORE_STRICT.out.bam
+    consensus_stats_umi2_ch = GENCORE_UMI2.out.stats
+    consensus_stats_strict_ch = GENCORE_STRICT.out.stats
+  }
 
   SORT_UMI2(
-    GENCORE_UMI2.out.bam.map { sample_id, bam ->
+    consensus_umi2_ch.map { sample_id, bam ->
       tuple(sample_id, bam, "${sample_id}_004_umi_merged_st_sort.bam")
     }
   )
   SORT_STRICT(
-    GENCORE_STRICT.out.bam.map { sample_id, bam ->
+    consensus_strict_ch.map { sample_id, bam ->
       tuple(sample_id, bam, "${sample_id}_004_umi_merged_strict_st_sort.bam")
     }
   )
@@ -384,15 +475,33 @@ workflow {
     PREPARE_CALL_REGIONS(bed_ch)
     // The BED is a value input, so the prepared regions are a reusable value too.
     def call_regions_ch = PREPARE_CALL_REGIONS.out.regions
+    // fgbio duplex consensus bases reach Q90, but Manta reads qualities only up
+    // to Q70, so in fgbio mode Manta gets a copy with capped qualities.
+    def manta_umi2_bam_ch = INDEX_RG_UMI2.out.indexed_bam
+    def manta_strict_bam_ch = INDEX_RG_STRICT.out.indexed_bam
+    if (params.consensus == 'fgbio') {
+      CAP_QUALITY_UMI2(
+        INDEX_RG_UMI2.out.indexed_bam.map { sample_id, bam, bai ->
+          tuple(sample_id, bam, bai, 'umi2', "${sample_id}_005_RG_q70.bam")
+        }
+      )
+      CAP_QUALITY_STRICT(
+        INDEX_RG_STRICT.out.indexed_bam.map { sample_id, bam, bai ->
+          tuple(sample_id, bam, bai, 'strict', "${sample_id}_005_RG_strict_q70.bam")
+        }
+      )
+      manta_umi2_bam_ch = CAP_QUALITY_UMI2.out.indexed_bam
+      manta_strict_bam_ch = CAP_QUALITY_STRICT.out.indexed_bam
+    }
     MANTA_UMI2(
-      INDEX_RG_UMI2.out.indexed_bam.map { sample_id, bam, bai ->
+      manta_umi2_bam_ch.map { sample_id, bam, bai ->
         tuple(sample_id, bam, bai, 'umi2', "${sample_id}_Manta")
       },
       ref_bundle_ch,
       call_regions_ch
     )
     MANTA_STRICT(
-      INDEX_RG_STRICT.out.indexed_bam.map { sample_id, bam, bai ->
+      manta_strict_bam_ch.map { sample_id, bam, bai ->
         tuple(sample_id, bam, bai, 'strict', "${sample_id}_Manta_strict")
       },
       ref_bundle_ch,
@@ -554,8 +663,8 @@ workflow {
       SAMTOOLS_FLAGSTAT.out.stats.map { sample_id, files -> files }.flatten().collect(),
       MOSDEPTH_BEFORE.out.stats.map { sample_id, files -> files }.flatten().collect(),
       MOSDEPTH_AFTER.out.stats.map { sample_id, files -> files }.flatten().collect(),
-      GENCORE_UMI2.out.stats.flatten().collect(),
-      GENCORE_STRICT.out.stats.flatten().collect(),
+      consensus_stats_umi2_ch.flatten().collect().ifEmpty([]),
+      consensus_stats_strict_ch.flatten().collect().ifEmpty([]),
       multiqc_completion_inputs,
       tool_versions_collected,
       multiqc_config_ch,
@@ -695,6 +804,14 @@ def helpMessage() {
     --germline_resource    Germline resource VCF, e.g. gnomAD (needs matching .tbi or .idx)
     --cnvkit_reference     CNVkit reference .cnn file (not needed with --skip_cnvkit)
 
+  UMI consensus:
+    --consensus            gencore (default) or fgbio
+    --fgbio_umi_file       Known UMIs, one per line (default: assets/hyperpete_umis.txt)
+    --fgbio_read_structure fgbio read structures of R1 and R2 (default: 3M3S+T 3M3S+T)
+    --fgbio_consensus_args Options for CallDuplexConsensusReads
+    --fgbio_umi2_filter    FilterConsensusReads options for the umi2 BAM
+    --fgbio_strict_filter  FilterConsensusReads options for the strict BAM
+
   Variant calling:
     --min_pass_callers     Callers that must report PASS for the merged FILTER=PASS (default: 2)
     --veto_filters         Caller filters that block PASS anyway (default: panel_of_normals)
@@ -793,6 +910,12 @@ def validate_params() {
   indexed_vcf_bundle_paths(params.pon_umi2, 'pon_umi2')
   indexed_vcf_bundle_paths(params.pon_umi4, 'pon_umi4')
   indexed_vcf_bundle_paths(params.germline_resource, 'germline_resource')
+  if (!(params.consensus in ['gencore', 'fgbio'])) {
+    error "--consensus must be gencore or fgbio, not: ${params.consensus}"
+  }
+  if (params.consensus == 'fgbio' && !file(params.fgbio_umi_file).exists()) {
+    error "UMI list for fgbio does not exist: ${params.fgbio_umi_file}"
+  }
 
   if (!params.skip_multiqc && !file(multiqc_config_path()).exists()) {
     error "MultiQC config path does not exist: ${multiqc_config_path()}"

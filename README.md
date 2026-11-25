@@ -14,6 +14,7 @@ This is the DSL2 Nextflow implementation of the HyperPETE hematology workflow.
 - `bin/mark_sv_artifacts.py`: marks Manta SVs that recur across the samples of a batch (Python standard library only).
 - `tests/`: unit tests for the merge and SV marking scripts, run with `python3 -m unittest discover -s tests`.
 - `conf/local_test.config`: resource caps for workstation test runs (`-profile docker,local_test`).
+- `assets/hyperpete_umis.txt`: the 16 KAPA HyperPETE UMIs, used by fgbio CorrectUmis.
 - `docs/pipeline_overview.dot`: simplified Graphviz overview of the workflow.
 - `multiqc_config.yaml`: MultiQC configuration.
 
@@ -30,6 +31,31 @@ nextflow run main.nf \
 ```
 
 Switch runtime with `-profile singularity` or `-profile apptainer`.
+
+## UMI Consensus
+
+Each sample gets two consensus BAMs: umi2 (molecules seen in at least 2 read pairs) and strict (duplex only, both strands seen). `--consensus` picks the tool:
+
+- `gencore` (default) works on the fastp-trimmed, aligned reads, with the UMIs that fastp moved into the read names.
+- `fgbio` follows the [fgbio best-practice pipeline](https://github.com/fulcrumgenomics/fgbio/blob/main/docs/best-practice-consensus-pipeline.md) from the raw FASTQs.
+
+The fgbio path runs these steps:
+
+1. `FastqToBam` cuts the UMIs with the read structure `3M3S+T 3M3S+T` (`--fgbio_read_structure`).
+2. `CorrectUmis` keeps a read pair only when both 3-base UMIs are on the kit list, `assets/hyperpete_umis.txt` (the 16 UMIs of the KAPA HyperPETE guide). The 16 UMIs differ in at least 2 positions, so a UMI with one sequencing error is equally close to several kit UMIs; CorrectUmis drops such pairs instead of guessing.
+3. `bwa mem -p -K 150000000 -Y` and `ZipperBams` align the reads and carry the UMIs over.
+4. `GroupReadsByUmi --strategy Paired` groups both strands of each molecule.
+5. `CallDuplexConsensusReads` runs once (`--fgbio_consensus_args`), and the consensus reads are aligned again.
+6. `FilterConsensusReads` runs once per mode:
+
+| Mode | Parameter | Default |
+|---|---|---|
+| umi2 | `--fgbio_umi2_filter` | `--min-reads 2 1 0 --min-base-quality 30 --max-base-error-rate 0.2` |
+| strict | `--fgbio_strict_filter` | `--min-reads 2 1 1 --min-base-quality 30 --max-base-error-rate 0.1 --require-single-strand-agreement true` |
+
+`--min-reads` takes the total, the better strand and the other strand. The 0 in the umi2 rule keeps single-strand molecules of 2 or more reads, like gencore `-s 2`. The base error rates match the gencore ratio thresholds of 0.8 and 0.9. Unlike gencore, fgbio computes each consensus base quality from the raw reads, which LoFreq uses directly. Duplex bases reach Q90, the two strand qualities added up. Manta reads qualities only up to Q70, so in fgbio mode `CAP_BASE_QUALITY` gives Manta a copy with qualities capped at Q70; the small-variant callers keep fgbio's values.
+
+fgbio writes its metrics to `stats/`: UMI correction (`*_fgbio_correct_umis.txt`), family sizes, grouping, consensus calling and duplex metrics (`*_fgbio_duplex.*`). In fgbio mode, MultiQC gets these files instead of the gencore reports. Both modes keep fastp, FastQC, flagstat and the coverage before consensus, which come from the fastp-trimmed alignment, so fgbio mode aligns the raw reads a second time.
 
 ## Variant Calling and Merge
 

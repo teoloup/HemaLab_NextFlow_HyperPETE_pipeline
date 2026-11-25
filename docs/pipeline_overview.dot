@@ -113,10 +113,12 @@ digraph HemaLab_HyperPETE_Nextflow {
     fontsize=18;
     margin=10;
 
-    mutect_umi2 [label="MUTECT_UMI2", fillcolor="#f1e6ff"];
-    mutect_strict [label="MUTECT_STRICT", fillcolor="#f1e6ff"];
-    filter_mutect_umi2 [label="FILTER_MUTECT_UMI2", fillcolor="#f1e6ff"];
-    filter_mutect_strict [label="FILTER_MUTECT_STRICT", fillcolor="#f1e6ff"];
+    mutect_umi2 [label="MUTECT_UMI2\n+ F1R2 counts", fillcolor="#f1e6ff"];
+    mutect_strict [label="MUTECT_STRICT\n+ F1R2 counts", fillcolor="#f1e6ff"];
+    orientation_umi2 [label="LEARN_ORIENTATION_UMI2", fillcolor="#f1e6ff"];
+    orientation_strict [label="LEARN_ORIENTATION_STRICT", fillcolor="#f1e6ff"];
+    filter_mutect_umi2 [label="FILTER_MUTECT_UMI2\n--ob-priors", fillcolor="#f1e6ff"];
+    filter_mutect_strict [label="FILTER_MUTECT_STRICT\n--ob-priors", fillcolor="#f1e6ff"];
     norm_mutect_umi2 [label="NORM_MUTECT_UMI2\n+ .tbi", fillcolor="#f1e6ff"];
     norm_mutect_strict [label="NORM_MUTECT_STRICT\n+ .tbi", fillcolor="#f1e6ff"];
 
@@ -124,6 +126,15 @@ digraph HemaLab_HyperPETE_Nextflow {
     vardict_strict [label="VARDICT_STRICT", fillcolor="#f1e6ff"];
     norm_vardict_umi2 [label="NORM_VARDICT_UMI2\n+ .tbi", fillcolor="#f1e6ff"];
     norm_vardict_strict [label="NORM_VARDICT_STRICT\n+ .tbi", fillcolor="#f1e6ff"];
+
+    lofreq_umi2 [label="LOFREQ_UMI2\nviterbi, indelqual, call", fillcolor="#f1e6ff"];
+    lofreq_strict [label="LOFREQ_STRICT\nviterbi, indelqual, call", fillcolor="#f1e6ff"];
+    norm_lofreq_umi2 [label="NORM_LOFREQ_UMI2\n+ .tbi", fillcolor="#f1e6ff"];
+    norm_lofreq_strict [label="NORM_LOFREQ_STRICT\n+ .tbi", fillcolor="#f1e6ff"];
+
+    call_regions [label="PREPARE_CALL_REGIONS\nbgzipped panel BED", fillcolor="#f1e6ff"];
+    manta_umi2 [label="MANTA_UMI2\ntumor-only SVs", fillcolor="#f1e6ff"];
+    manta_strict [label="MANTA_STRICT\ntumor-only SVs", fillcolor="#f1e6ff"];
   }
 
   subgraph cluster_merge_annotate {
@@ -135,11 +146,7 @@ digraph HemaLab_HyperPETE_Nextflow {
     fontsize=18;
     margin=10;
 
-    merge_callers_umi2 [label="MERGE_CALLERS_UMI2\nMutect + VarDict", fillcolor="#ffe4e4"];
-    merge_callers_strict [label="MERGE_CALLERS_STRICT\nMutect + VarDict", fillcolor="#ffe4e4"];
-    sort_merged_umi2 [label="SORT_MERGED_UMI2", fillcolor="#ffe4e4"];
-    sort_merged_strict [label="SORT_MERGED_STRICT", fillcolor="#ffe4e4"];
-    merge_umis [label="MERGE_UMIS\nUMI2 + strict", fillcolor="#ffe4e4"];
+    merge_caller_vcfs [label="MERGE_CALLER_VCFS\n3 callers x 2 UMI modes\nper-caller fields + means", fillcolor="#ffe4e4"];
     sort_merged_umis [label="SORT_MERGED_UMIS", fillcolor="#ffe4e4"];
     bgzip_final [label="BGZIP_FINAL_MERGE\nfinal VCF.gz + .tbi", fillcolor="#ffe4e4"];
     convert_final [label="CONVERT_FINAL\nVCF -> avinput", fillcolor="#ffe4e4"];
@@ -186,6 +193,9 @@ digraph HemaLab_HyperPETE_Nextflow {
   references -> mutect_strict;
   references -> vardict_umi2;
   references -> vardict_strict;
+  references -> lofreq_umi2;
+  references -> lofreq_strict;
+  references -> call_regions;
   references -> table_final;
   references -> table_marked;
   references -> cnvkit_batch;
@@ -206,20 +216,30 @@ digraph HemaLab_HyperPETE_Nextflow {
 
   index_rg_umi2 -> mutect_umi2 -> filter_mutect_umi2 -> norm_mutect_umi2;
   index_rg_strict -> mutect_strict -> filter_mutect_strict -> norm_mutect_strict;
+  mutect_umi2 -> orientation_umi2 -> filter_mutect_umi2;
+  mutect_strict -> orientation_strict -> filter_mutect_strict;
 
   index_rg_umi2 -> vardict_umi2 -> norm_vardict_umi2;
   index_rg_strict -> vardict_strict -> norm_vardict_strict;
 
-  norm_mutect_umi2 -> merge_callers_umi2;
-  norm_vardict_umi2 -> merge_callers_umi2;
-  norm_mutect_strict -> merge_callers_strict;
-  norm_vardict_strict -> merge_callers_strict;
+  index_rg_umi2 -> lofreq_umi2 -> norm_lofreq_umi2;
+  index_rg_strict -> lofreq_strict -> norm_lofreq_strict;
 
-  merge_callers_umi2 -> sort_merged_umi2;
-  merge_callers_strict -> sort_merged_strict;
-  sort_merged_umi2 -> merge_umis;
-  sort_merged_strict -> merge_umis;
-  merge_umis -> sort_merged_umis -> bgzip_final;
+  call_regions -> manta_umi2;
+  call_regions -> manta_strict;
+  index_rg_umi2 -> manta_umi2;
+  index_rg_strict -> manta_strict;
+  manta_umi2 -> sample_outputs [label="tumorSV VCF", style=dashed];
+  manta_strict -> sample_outputs [label="tumorSV VCF", style=dashed];
+
+  norm_mutect_umi2 -> merge_caller_vcfs;
+  norm_vardict_umi2 -> merge_caller_vcfs;
+  norm_lofreq_umi2 -> merge_caller_vcfs;
+  norm_mutect_strict -> merge_caller_vcfs;
+  norm_vardict_strict -> merge_caller_vcfs;
+  norm_lofreq_strict -> merge_caller_vcfs;
+
+  merge_caller_vcfs -> sort_merged_umis -> bgzip_final;
 
   bgzip_final -> convert_final -> table_final -> add_dpaf_final;
   bgzip_final -> make_vcf_list -> mark_artifacts -> convert_marked -> table_marked -> add_dpaf_marked;

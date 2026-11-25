@@ -165,6 +165,7 @@ digraph HemaLab_HyperPETE_Nextflow {
 
     make_vcf_list [label="MAKE_VCF_LIST\nwaits for all final VCFs", fillcolor="#edf0f5"];
     mark_artifacts [label="MARK_ARTIFACTS\ncohort artifact labels", fillcolor="#edf0f5"];
+    mark_sv_artifacts [label="MARK_SV_ARTIFACTS\nrecurrent Manta SVs per UMI mode", fillcolor="#edf0f5"];
     convert_marked [label="CONVERT_MARKED", fillcolor="#edf0f5"];
     table_marked [label="TABLE_MARKED\nAnnovar", fillcolor="#edf0f5"];
     add_dpaf_marked [label="ADD_DPAF_MARKED\nfinal marked CSV", fillcolor="#edf0f5"];
@@ -231,6 +232,10 @@ digraph HemaLab_HyperPETE_Nextflow {
   index_rg_strict -> manta_strict;
   manta_umi2 -> sample_outputs [label="tumorSV VCF", style=dashed];
   manta_strict -> sample_outputs [label="tumorSV VCF", style=dashed];
+  manta_umi2 -> mark_sv_artifacts;
+  manta_strict -> mark_sv_artifacts;
+  mark_sv_artifacts -> sample_outputs [label="marked SV VCFs", style=dashed];
+  mark_sv_artifacts -> keep_important;
 
   norm_mutect_umi2 -> merge_caller_vcfs;
   norm_vardict_umi2 -> merge_caller_vcfs;

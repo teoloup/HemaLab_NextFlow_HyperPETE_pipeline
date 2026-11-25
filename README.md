@@ -11,7 +11,8 @@ This is the DSL2 Nextflow implementation of the HyperPETE hematology workflow.
 - `assets/`: example parameter files.
 - `bin/gencore_multiqc_custom.py`: small helper used to add GenCore and pipeline links to MultiQC.
 - `bin/merge_caller_vcfs.py`: merges the caller VCFs of both UMI modes into one VCF (Python standard library only).
-- `tests/`: unit tests for the merge script, run with `python3 -m unittest discover -s tests`.
+- `bin/mark_sv_artifacts.py`: marks Manta SVs that recur across the samples of a batch (Python standard library only).
+- `tests/`: unit tests for the merge and SV marking scripts, run with `python3 -m unittest discover -s tests`.
 - `conf/local_test.config`: resource caps for workstation test runs (`-profile docker,local_test`).
 - `docs/pipeline_overview.dot`: simplified Graphviz overview of the workflow.
 - `multiqc_config.yaml`: MultiQC configuration.
@@ -48,6 +49,8 @@ All caller VCFs go through `bcftools norm -m -`, then `bin/merge_caller_vcfs.py`
 
 **Manta** runs tumor-only in `--exome` mode on both UMI modes, restricted to the panel BED, and writes `<sample>_Manta[_strict]_tumorSV.vcf.gz`. Manta only scores events of 50 bp or longer; shorter candidates, which include many FLT3-ITDs, appear only in the `candidateSmallIndels` file.
 
+Like `MARK_ARTIFACTS` for small variants, `bin/mark_sv_artifacts.py` flags SVs that recur across the batch, which points to systematic errors. It runs once per UMI mode on all tumor SV VCFs of the run. Two SVs count as the same event when they share SVTYPE and chromosome and each breakpoint lies within `--sv_artifact_window` bp (default 10) of the other, after adding the CIPOS and CIEND intervals Manta reports. Breakends must also join the same mate chromosome with the same orientation, and insertions of known length must be within 20% of each other. Every record gets `INFO/SVBatchCount`. Records found in at least `--sv_artifact_threshold` of the batch (default 0.5), and in at least 2 samples, also get `MarkedArtifact` and `ArtifactFreqInBatch`. The output is `<sample>_Manta[_strict]_tumorSV_artifacts_marked.vcf.gz` in the sample folder, and `cohort/sv_batch_counts_<mode>.tsv` lists every SV seen in 2 or more samples.
+
 ## Optional Stages
 
 Every stage runs by default. These switches turn stages off:
@@ -58,7 +61,7 @@ Every stage runs by default. These switches turn stages off:
 | `--skip_manta` | No structural variant calling |
 | `--skip_cnvkit` | No CNVkit; `--cnvkit_reference` is not needed |
 | `--skip_annotation` | No ANNOVAR, add_dpaf or stats summary; `--annovar_dbs_dir` is not needed |
-| `--skip_mark_artifacts` | No cohort artifact marking |
+| `--skip_mark_artifacts` | No cohort artifact marking of small variants or Manta SVs |
 | `--skip_multiqc` | No MultiQC report |
 
 ## Local Test Run
@@ -137,7 +140,7 @@ dot -Tpng docs/pipeline_overview.dot -o docs/pipeline_overview.png
 
 ## Important Output Cleanup
 
-Use `--keep-important true` to prune each sample directory after a successful run. The cleanup keeps the final annotated CSV, final merged VCF, normalized caller VCFs (Mutect2, VarDict, LoFreq) and indexes, Manta tumor SV VCFs, RG BAMs and indexes, Mutect bamouts and their indexes, `stats/`, `cnvkit/`, and `stout_sterr/`.
+Use `--keep-important true` to prune each sample directory after a successful run. The cleanup keeps the final annotated CSV, final merged VCF, normalized caller VCFs (Mutect2, VarDict, LoFreq) and indexes, Manta tumor SV VCFs and their marked versions, RG BAMs and indexes, Mutect bamouts and their indexes, `stats/`, `cnvkit/`, and `stout_sterr/`.
 
 ## Containers
 

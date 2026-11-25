@@ -41,6 +41,9 @@ include { BCFTOOLS_NORM as NORM_LOFREQ_STRICT } from './modules/bcftools_norm'
 include { PREPARE_CALL_REGIONS } from './modules/prepare_call_regions'
 include { MANTA_TUMOR_ONLY as MANTA_UMI2 } from './modules/manta'
 include { MANTA_TUMOR_ONLY as MANTA_STRICT } from './modules/manta'
+include { MARK_SV_ARTIFACTS as MARK_SV_ARTIFACTS_UMI2 } from './modules/mark_sv_artifacts'
+include { MARK_SV_ARTIFACTS as MARK_SV_ARTIFACTS_STRICT } from './modules/mark_sv_artifacts'
+include { BGZIP_TABIX as BGZIP_SV_MARKED } from './modules/bgzip_tabix'
 include { MERGE_CALLER_VCFS } from './modules/merge_caller_vcfs'
 include { SORT_VCF as SORT_MERGED_UMIS } from './modules/sort_vcf'
 include { BGZIP_TABIX as BGZIP_FINAL_MERGE } from './modules/bgzip_tabix'
@@ -79,6 +82,7 @@ workflow {
   // dbSNP is optional: with it, LoFreq computes source quality while ignoring known SNPs.
   def lofreq_dbsnp_ch = params.lofreq_dbsnp ? channel.value(indexed_vcf_bundle(params.lofreq_dbsnp, 'lofreq_dbsnp')) : channel.value([])
   def merge_script_ch = channel.value(file("${baseDir}/bin/merge_caller_vcfs.py"))
+  def mark_sv_script_ch = channel.value(file("${baseDir}/bin/mark_sv_artifacts.py"))
   multiqc_config_ch = Channel.value(file(multiqc_config_path()))
   multiqc_custom_script_ch = Channel.value(file("${baseDir}/bin/gencore_multiqc_custom.py"))
 
@@ -332,6 +336,8 @@ workflow {
       .mix(NORM_LOFREQ_STRICT.out.vcf.map { sample_id, vcf, tbi, mode -> tuple(sample_id, 'LoFreq:strict', vcf) })
   }
 
+  // Manta outputs the cleanup has to wait for.
+  def sv_outputs_ch = channel.empty()
   if (!params.skip_manta) {
     PREPARE_CALL_REGIONS(bed_ch)
     // The BED is a value input, so the prepared regions are a reusable value too.
@@ -350,6 +356,36 @@ workflow {
       ref_bundle_ch,
       call_regions_ch
     )
+    sv_outputs_ch = MANTA_UMI2.out.sv.mix(MANTA_STRICT.out.sv).map { sample_id, vcf, tbi, mode -> vcf }
+
+    // SVs that recur across the batch, one batch per UMI mode, like MARK_ARTIFACTS for small variants.
+    if (!params.skip_mark_artifacts) {
+      MARK_SV_ARTIFACTS_UMI2(
+        MANTA_UMI2.out.sv.map { sample_id, vcf, tbi, mode -> vcf }.collect(),
+        'umi2',
+        mark_sv_script_ch
+      )
+      MARK_SV_ARTIFACTS_STRICT(
+        MANTA_STRICT.out.sv.map { sample_id, vcf, tbi, mode -> vcf }.collect(),
+        'strict',
+        mark_sv_script_ch
+      )
+      BGZIP_SV_MARKED(
+        MARK_SV_ARTIFACTS_UMI2.out.vcfs
+          .mix(MARK_SV_ARTIFACTS_STRICT.out.vcfs)
+          .flatten()
+          .map { vcf ->
+            def vcf_name = vcf.getName()
+            def marked_suffix = ['_Manta_strict_tumorSV_artifacts_marked.vcf', '_Manta_tumorSV_artifacts_marked.vcf']
+              .find { suffix -> vcf_name.endsWith(suffix) }
+            if (!marked_suffix) {
+              error "Unexpected marked SV VCF name: ${vcf_name}"
+            }
+            tuple(vcf_name.substring(0, vcf_name.length() - marked_suffix.length()), vcf)
+          }
+      )
+      sv_outputs_ch = sv_outputs_ch.mix(BGZIP_SV_MARKED.out.vcf.map { sample_id, vcf_gz, tbi -> vcf_gz })
+    }
   }
 
   // One merge of all callers and both UMI modes. The input order sets which
@@ -493,6 +529,7 @@ workflow {
     .mix(stats_summary_ch)
     .mix(cnvkit_plots_ch)
     .mix(cnvkit_logs_ch)
+    .mix(sv_outputs_ch)
     .flatten()
     .map { file_obj -> file_obj.toString() }
     .collect()
@@ -620,13 +657,15 @@ def helpMessage() {
     --min_pass_callers     Callers that must report PASS for the merged FILTER=PASS (default: 2)
     --veto_filters         Caller filters that block PASS anyway (default: germline,panel_of_normals)
     --lofreq_dbsnp         dbSNP VCF for LoFreq source quality (optional, needs .tbi)
+    --sv_artifact_threshold  Batch fraction that marks a recurrent Manta SV (default: 0.5)
+    --sv_artifact_window     Extra bp allowed between matching SV breakpoints (default: 10)
 
   Optional stages (all run by default):
     --skip_lofreq          Do not run LoFreq (the merge then uses Mutect2 and VarDict only)
     --skip_manta           Do not run Manta
     --skip_cnvkit          Do not run CNVkit
     --skip_annotation      Do not run ANNOVAR, add_dpaf or the stats summary
-    --skip_mark_artifacts  Do not run cohort artifact marking
+    --skip_mark_artifacts  Do not run cohort artifact marking (small variants and Manta SVs)
     --skip_multiqc         Do not run MultiQC
 
   Optional arguments:

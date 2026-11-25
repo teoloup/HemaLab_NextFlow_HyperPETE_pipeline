@@ -83,6 +83,10 @@ EOF
       ! -name '*_Manta_tumorSV.vcf.gz.tbi' \\
       ! -name '*_Manta_strict_tumorSV.vcf.gz' \\
       ! -name '*_Manta_strict_tumorSV.vcf.gz.tbi' \\
+      ! -name '*_Manta_tumorSV_artifacts_marked.vcf.gz' \\
+      ! -name '*_Manta_tumorSV_artifacts_marked.vcf.gz.tbi' \\
+      ! -name '*_Manta_strict_tumorSV_artifacts_marked.vcf.gz' \\
+      ! -name '*_Manta_strict_tumorSV_artifacts_marked.vcf.gz.tbi' \\
       -print0 | while IFS= read -r -d '' path_to_remove; do
         echo "REMOVE \${path_to_remove}" >> keep_important_cleanup.log
         rm -rf -- "\${path_to_remove}"

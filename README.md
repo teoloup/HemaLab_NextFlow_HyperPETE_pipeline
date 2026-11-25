@@ -46,6 +46,8 @@ All caller VCFs go through `bcftools norm -m -`, then `bin/merge_caller_vcfs.py`
 - `INFO/CALLERS`, `NCALLERS`, `NPASS` and their per-mode versions say who called the variant and who passed it. `INFO/MPOS` is the mean read position of Mutect2 MPOS and VarDict PMEAN.
 - `FILTER` is `PASS` when at least `--min_pass_callers` callers (default 2) report PASS in some UMI mode, unless a caller applied a filter in `--veto_filters`. The default veto list is Mutect2's `germline` and `panel_of_normals`, which VarDict and LoFreq cannot check; a vetoed record shows those filters, as the old merge did. Without enough passing callers, `FILTER` is `LowCallerSupport` followed by the filters the callers applied.
 
+**Manta** runs tumor-only in `--exome` mode on both UMI modes, restricted to the panel BED, and writes `<sample>_Manta[_strict]_tumorSV.vcf.gz`. Manta only scores events of 50 bp or longer; shorter candidates, which include many FLT3-ITDs, appear only in the `candidateSmallIndels` file.
+
 ## Optional Stages
 
 Every stage runs by default. These switches turn stages off:
@@ -53,6 +55,7 @@ Every stage runs by default. These switches turn stages off:
 | Switch | Effect |
 |---|---|
 | `--skip_lofreq` | Merge Mutect2 and VarDict only |
+| `--skip_manta` | No structural variant calling |
 | `--skip_cnvkit` | No CNVkit; `--cnvkit_reference` is not needed |
 | `--skip_annotation` | No ANNOVAR, add_dpaf or stats summary; `--annovar_dbs_dir` is not needed |
 | `--skip_mark_artifacts` | No cohort artifact marking |
@@ -134,7 +137,7 @@ dot -Tpng docs/pipeline_overview.dot -o docs/pipeline_overview.png
 
 ## Important Output Cleanup
 
-Use `--keep-important true` to prune each sample directory after a successful run. The cleanup keeps the final annotated CSV, final merged VCF, normalized caller VCFs (Mutect2, VarDict, LoFreq) and indexes, RG BAMs and indexes, Mutect bamouts and their indexes, `stats/`, `cnvkit/`, and `stout_sterr/`.
+Use `--keep-important true` to prune each sample directory after a successful run. The cleanup keeps the final annotated CSV, final merged VCF, normalized caller VCFs (Mutect2, VarDict, LoFreq) and indexes, Manta tumor SV VCFs, RG BAMs and indexes, Mutect bamouts and their indexes, `stats/`, `cnvkit/`, and `stout_sterr/`.
 
 ## Containers
 

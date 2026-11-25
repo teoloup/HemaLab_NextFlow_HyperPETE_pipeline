@@ -38,6 +38,9 @@ include { LOFREQ_CALL as LOFREQ_UMI2 } from './modules/lofreq_call'
 include { LOFREQ_CALL as LOFREQ_STRICT } from './modules/lofreq_call'
 include { BCFTOOLS_NORM as NORM_LOFREQ_UMI2 } from './modules/bcftools_norm'
 include { BCFTOOLS_NORM as NORM_LOFREQ_STRICT } from './modules/bcftools_norm'
+include { PREPARE_CALL_REGIONS } from './modules/prepare_call_regions'
+include { MANTA_TUMOR_ONLY as MANTA_UMI2 } from './modules/manta'
+include { MANTA_TUMOR_ONLY as MANTA_STRICT } from './modules/manta'
 include { MERGE_CALLER_VCFS } from './modules/merge_caller_vcfs'
 include { SORT_VCF as SORT_MERGED_UMIS } from './modules/sort_vcf'
 include { BGZIP_TABIX as BGZIP_FINAL_MERGE } from './modules/bgzip_tabix'
@@ -92,6 +95,7 @@ workflow {
     bcftools     : 'bcftools --version',
     vardict      : 'VarDict --version 2>&1 | head -n 5',
     lofreq       : 'lofreq version 2>&1 | head -n 1',
+    manta        : 'configManta.py --version 2>&1',
     python_custom: 'python --version 2>&1',
     annovar      : 'table_annovar.pl 2>&1 | grep -i version | head -n 1',
     htslib       : 'bgzip --version 2>&1 | head -n 1',
@@ -105,6 +109,7 @@ workflow {
   if (params.skip_annotation) { skipped_tools << 'annovar' }
   if (params.skip_multiqc) { skipped_tools << 'multiqc' }
   if (params.skip_lofreq) { skipped_tools << 'lofreq' }
+  if (params.skip_manta) { skipped_tools << 'manta' }
 
   version_probe_ch = Channel.fromList(
     version_commands
@@ -325,6 +330,26 @@ workflow {
     caller_vcfs_ch = caller_vcfs_ch
       .mix(NORM_LOFREQ_UMI2.out.vcf.map { sample_id, vcf, tbi, mode -> tuple(sample_id, 'LoFreq:umi2', vcf) })
       .mix(NORM_LOFREQ_STRICT.out.vcf.map { sample_id, vcf, tbi, mode -> tuple(sample_id, 'LoFreq:strict', vcf) })
+  }
+
+  if (!params.skip_manta) {
+    PREPARE_CALL_REGIONS(bed_ch)
+    // The BED is a value input, so the prepared regions are a reusable value too.
+    def call_regions_ch = PREPARE_CALL_REGIONS.out.regions
+    MANTA_UMI2(
+      INDEX_RG_UMI2.out.indexed_bam.map { sample_id, bam, bai ->
+        tuple(sample_id, bam, bai, 'umi2', "${sample_id}_Manta")
+      },
+      ref_bundle_ch,
+      call_regions_ch
+    )
+    MANTA_STRICT(
+      INDEX_RG_STRICT.out.indexed_bam.map { sample_id, bam, bai ->
+        tuple(sample_id, bam, bai, 'strict', "${sample_id}_Manta_strict")
+      },
+      ref_bundle_ch,
+      call_regions_ch
+    )
   }
 
   // One merge of all callers and both UMI modes. The input order sets which
@@ -598,6 +623,7 @@ def helpMessage() {
 
   Optional stages (all run by default):
     --skip_lofreq          Do not run LoFreq (the merge then uses Mutect2 and VarDict only)
+    --skip_manta           Do not run Manta
     --skip_cnvkit          Do not run CNVkit
     --skip_annotation      Do not run ANNOVAR, add_dpaf or the stats summary
     --skip_mark_artifacts  Do not run cohort artifact marking

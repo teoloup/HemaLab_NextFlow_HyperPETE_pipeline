@@ -13,3 +13,6 @@ bin/Mark_artifacts_1.3.1.py
 bin/Merge2Vcfs.py
 bin/stats.2.1.py
 cohort/
+
+# Local test data (FASTQ, BAM, reference, dbSNP). Large and patient-derived: never commit.
+data/

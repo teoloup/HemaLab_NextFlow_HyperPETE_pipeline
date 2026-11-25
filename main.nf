@@ -66,11 +66,12 @@ workflow {
 
   ref_bundle_ch = Channel.value(reference_bundle())
   bed_ch = Channel.value(file(params.bed_file))
-  annovar_dbs_ch = Channel.value(file(params.annovar_dbs_dir))
   pon_umi2_ch = Channel.value(indexed_vcf_bundle(params.pon_umi2, 'pon_umi2'))
   pon_umi4_ch = Channel.value(indexed_vcf_bundle(params.pon_umi4, 'pon_umi4'))
   germline_ch = Channel.value(indexed_vcf_bundle(params.germline_resource, 'germline_resource'))
-  cnvkit_ref_ch = Channel.value(file(params.cnvkit_reference))
+  // Inputs of optional stages are only resolved when the stage runs.
+  def annovar_dbs_ch = params.skip_annotation ? channel.empty() : channel.value(file(params.annovar_dbs_dir))
+  def cnvkit_ref_ch = params.skip_cnvkit ? channel.empty() : channel.value(file(params.cnvkit_reference))
   multiqc_config_ch = Channel.value(file(multiqc_config_path()))
   multiqc_custom_script_ch = Channel.value(file("${baseDir}/bin/gencore_multiqc_custom.py"))
 
@@ -93,10 +94,18 @@ workflow {
     multiqc      : 'multiqc --version'
   ]
 
+  // Do not pull images of stages that are switched off.
+  def skipped_tools = []
+  if (params.skip_cnvkit) { skipped_tools << 'cnvkit' }
+  if (params.skip_annotation) { skipped_tools << 'annovar' }
+  if (params.skip_multiqc) { skipped_tools << 'multiqc' }
+
   version_probe_ch = Channel.fromList(
-    version_commands.collect { tool, cmd ->
-      tuple(tool, params.containers[tool], cmd)
-    }
+    version_commands
+      .findAll { tool, cmd -> !(tool in skipped_tools) }
+      .collect { tool, cmd ->
+        tuple(tool, params.containers[tool], cmd)
+      }
   )
   TOOL_VERSION(version_probe_ch)
   tool_versions_collected = TOOL_VERSION.out.version.collect()
@@ -297,98 +306,127 @@ workflow {
   BGZIP_CALLER_MERGE(SORT_MERGED_UMI2.out.vcf)
   BGZIP_FINAL_MERGE(SORT_MERGED_UMIS.out.vcf)
 
-  CONVERT_FINAL(
-    BGZIP_FINAL_MERGE.out.vcf.map { sample_id, vcf_gz, tbi ->
-      tuple(sample_id, vcf_gz, 'final', "${sample_id}_umi2_and_strict_merged_sorted_Convert_2_Annovar.avinput")
-    }
-  )
-  TABLE_FINAL(
-    CONVERT_FINAL.out.avinput.map { sample_id, avinput, mode ->
-      tuple(sample_id, avinput, mode, "${sample_id}_umi2_and_strict_merged_sorted_Annovar")
-    },
-    annovar_dbs_ch
-  )
-  ADD_DPAF_FINAL(TABLE_FINAL.out.csv)
+  // Outputs of optional stages. They stay empty when a stage is switched off.
+  def marked_csv_ch = channel.empty()
+  def stats_summary_ch = channel.empty()
+  def cnvkit_plots_ch = channel.empty()
+  def cnvkit_logs_ch = channel.empty()
+  def multiqc_report_ch = channel.empty()
 
-  STATS_SUMMARY(
-    ADD_DPAF_FINAL.out.csv
-      .join(INDEX_RG_UMI2.out.indexed_bam)
-      .join(MOSDEPTH_BEFORE.out.stats)
-      .join(SAMTOOLS_FLAGSTAT.out.stats)
-      .map { sample_id, csv, mode, bam, bai, mosdepth_files, flagstat_files ->
-        tuple(sample_id, csv, bam, bai, mosdepth_files, flagstat_files)
-      },
-    bed_ch
-  )
-
-  CNVKIT_BATCH(INDEX_RG_UMI2.out.indexed_bam, cnvkit_ref_ch)
-  CNVKIT_GENEMETRICS(CNVKIT_BATCH.out.cnvkit_files)
-  CNVKIT_SCATTER(CNVKIT_GENEMETRICS.out.cnvkit_files)
-
-  MAKE_VCF_LIST(
-    BGZIP_FINAL_MERGE.out.vcf
-      .map { sample_id, vcf_gz, tbi -> vcf_gz }
-      .ifEmpty { error "No final merged VCFs were produced. Artifact marking requires all samples to complete BGZIP_FINAL_MERGE successfully." }
-      .collect()
-  )
-  MARK_ARTIFACTS(MAKE_VCF_LIST.out.list)
-
-  marked_for_annovar = MARK_ARTIFACTS.out.marked_vcfs
-    .flatten()
-    .map { vcf_gz ->
-      def marked_suffix = '_umi2_and_strict_merged_sorted_artifacts_marked.vcf.gz'
-      def vcf_name = vcf_gz.getName()
-      if (!vcf_name.endsWith(marked_suffix)) {
-        error "Unexpected marked artifact VCF name: ${vcf_name}"
+  if (!params.skip_annotation) {
+    CONVERT_FINAL(
+      BGZIP_FINAL_MERGE.out.vcf.map { sample_id, vcf_gz, tbi ->
+        tuple(sample_id, vcf_gz, 'final', "${sample_id}_umi2_and_strict_merged_sorted_Convert_2_Annovar.avinput")
       }
-      def sample_id = vcf_name.substring(0, vcf_name.length() - marked_suffix.length())
-      tuple(sample_id, vcf_gz, 'marked', "${sample_id}_umi2_and_strict_merged_sorted_artifacts_marked.avinput")
+    )
+    TABLE_FINAL(
+      CONVERT_FINAL.out.avinput.map { sample_id, avinput, mode ->
+        tuple(sample_id, avinput, mode, "${sample_id}_umi2_and_strict_merged_sorted_Annovar")
+      },
+      annovar_dbs_ch
+    )
+    ADD_DPAF_FINAL(TABLE_FINAL.out.csv)
+
+    STATS_SUMMARY(
+      ADD_DPAF_FINAL.out.csv
+        .join(INDEX_RG_UMI2.out.indexed_bam)
+        .join(MOSDEPTH_BEFORE.out.stats)
+        .join(SAMTOOLS_FLAGSTAT.out.stats)
+        .map { sample_id, csv, mode, bam, bai, mosdepth_files, flagstat_files ->
+          tuple(sample_id, csv, bam, bai, mosdepth_files, flagstat_files)
+        },
+      bed_ch
+    )
+    stats_summary_ch = STATS_SUMMARY.out.stats
+  }
+
+  if (!params.skip_cnvkit) {
+    CNVKIT_BATCH(INDEX_RG_UMI2.out.indexed_bam, cnvkit_ref_ch)
+    CNVKIT_GENEMETRICS(CNVKIT_BATCH.out.cnvkit_files)
+    CNVKIT_SCATTER(CNVKIT_GENEMETRICS.out.cnvkit_files)
+    cnvkit_plots_ch = CNVKIT_SCATTER.out.plots
+    cnvkit_logs_ch = CNVKIT_SCATTER.out.logs
+  }
+
+  if (!params.skip_mark_artifacts) {
+    MAKE_VCF_LIST(
+      BGZIP_FINAL_MERGE.out.vcf
+        .map { sample_id, vcf_gz, tbi -> vcf_gz }
+        .ifEmpty { error "No final merged VCFs were produced. Artifact marking requires all samples to complete BGZIP_FINAL_MERGE successfully." }
+        .collect()
+    )
+    MARK_ARTIFACTS(MAKE_VCF_LIST.out.list)
+
+    if (!params.skip_annotation) {
+      marked_for_annovar = MARK_ARTIFACTS.out.marked_vcfs
+        .flatten()
+        .map { vcf_gz ->
+          def marked_suffix = '_umi2_and_strict_merged_sorted_artifacts_marked.vcf.gz'
+          def vcf_name = vcf_gz.getName()
+          if (!vcf_name.endsWith(marked_suffix)) {
+            error "Unexpected marked artifact VCF name: ${vcf_name}"
+          }
+          def sample_id = vcf_name.substring(0, vcf_name.length() - marked_suffix.length())
+          tuple(sample_id, vcf_gz, 'marked', "${sample_id}_umi2_and_strict_merged_sorted_artifacts_marked.avinput")
+        }
+
+      CONVERT_MARKED(marked_for_annovar)
+      TABLE_MARKED(
+        CONVERT_MARKED.out.avinput.map { sample_id, avinput, mode ->
+          tuple(sample_id, avinput, mode, "${sample_id}_umi2_and_strict_merged_sorted_artifacts_marked_Annovar")
+        },
+        annovar_dbs_ch
+      )
+      ADD_DPAF_MARKED(TABLE_MARKED.out.csv)
+      marked_csv_ch = ADD_DPAF_MARKED.out.csv
     }
+  }
 
-  CONVERT_MARKED(marked_for_annovar)
-  TABLE_MARKED(
-    CONVERT_MARKED.out.avinput.map { sample_id, avinput, mode ->
-      tuple(sample_id, avinput, mode, "${sample_id}_umi2_and_strict_merged_sorted_artifacts_marked_Annovar")
-    },
-    annovar_dbs_ch
-  )
-  ADD_DPAF_MARKED(TABLE_MARKED.out.csv)
+  // The full run waits for the annotated, artifact-marked CSVs. Without those
+  // stages, the final merged VCF is the last per-sample output instead.
+  def full_chain = !params.skip_annotation && !params.skip_mark_artifacts
+  def last_sample_outputs_ch = full_chain
+    ? marked_csv_ch.map { sample_id, csv, mode -> tuple(sample_id, csv) }
+    : BGZIP_FINAL_MERGE.out.vcf.map { sample_id, vcf_gz, tbi -> tuple(sample_id, vcf_gz) }
 
-  multiqc_completion_inputs = Channel
-    .empty()
-    .mix(ADD_DPAF_MARKED.out.csv.map { sample_id, csv, mode -> csv })
-    .mix(CNVKIT_SCATTER.out.logs)
-    .flatten()
-    .collect()
+  if (!params.skip_multiqc) {
+    multiqc_completion_inputs = Channel
+      .empty()
+      .mix(last_sample_outputs_ch.map { sample_id, last_file -> last_file })
+      .mix(cnvkit_logs_ch)
+      .flatten()
+      .collect()
 
-  MULTIQC(
-    FASTQC_RAW.out.reports.map { sample_id, reports, mode -> reports }.flatten().collect(),
-    FASTQC_TRIMMED.out.reports.map { sample_id, reports, mode -> reports }.flatten().collect(),
-    FASTP.out.stats.flatten().collect(),
-    SAMTOOLS_FLAGSTAT.out.stats.map { sample_id, files -> files }.flatten().collect(),
-    MOSDEPTH_BEFORE.out.stats.map { sample_id, files -> files }.flatten().collect(),
-    MOSDEPTH_AFTER.out.stats.map { sample_id, files -> files }.flatten().collect(),
-    GENCORE_UMI2.out.stats.flatten().collect(),
-    GENCORE_STRICT.out.stats.flatten().collect(),
-    multiqc_completion_inputs,
-    tool_versions_collected,
-    multiqc_config_ch,
-    multiqc_custom_script_ch
-  )
+    MULTIQC(
+      FASTQC_RAW.out.reports.map { sample_id, reports, mode -> reports }.flatten().collect(),
+      FASTQC_TRIMMED.out.reports.map { sample_id, reports, mode -> reports }.flatten().collect(),
+      FASTP.out.stats.flatten().collect(),
+      SAMTOOLS_FLAGSTAT.out.stats.map { sample_id, files -> files }.flatten().collect(),
+      MOSDEPTH_BEFORE.out.stats.map { sample_id, files -> files }.flatten().collect(),
+      MOSDEPTH_AFTER.out.stats.map { sample_id, files -> files }.flatten().collect(),
+      GENCORE_UMI2.out.stats.flatten().collect(),
+      GENCORE_STRICT.out.stats.flatten().collect(),
+      multiqc_completion_inputs,
+      tool_versions_collected,
+      multiqc_config_ch,
+      multiqc_custom_script_ch
+    )
+    multiqc_report_ch = MULTIQC.out.report
+  }
 
   cleanup_completion_inputs = Channel
     .empty()
-    .mix(MULTIQC.out.report)
-    .mix(ADD_DPAF_MARKED.out.csv.map { sample_id, csv, mode -> csv })
-    .mix(STATS_SUMMARY.out.stats)
-    .mix(CNVKIT_SCATTER.out.plots)
-    .mix(CNVKIT_SCATTER.out.logs)
+    .mix(multiqc_report_ch)
+    .mix(last_sample_outputs_ch.map { sample_id, last_file -> last_file })
+    .mix(stats_summary_ch)
+    .mix(cnvkit_plots_ch)
+    .mix(cnvkit_logs_ch)
     .flatten()
     .map { file_obj -> file_obj.toString() }
     .collect()
 
   KEEP_IMPORTANT_OUTPUTS(
-    ADD_DPAF_MARKED.out.csv.map { sample_id, csv, mode -> sample_id }.collect(),
+    last_sample_outputs_ch.map { sample_id, last_file -> sample_id }.collect(),
     cleanup_completion_inputs,
     keepImportantEnabled()
   )
@@ -500,11 +538,17 @@ def helpMessage() {
     --fastq_dir            Directory with paired FASTQ files (*_R1/_R2*.fastq.gz)
     --bed_file             Target regions BED file
     --ref_file             Reference FASTA (expects .amb .ann .bwt .pac .sa .fai and a .dict alongside it)
-    --annovar_dbs_dir      ANNOVAR humandb directory
+    --annovar_dbs_dir      ANNOVAR humandb directory (not needed with --skip_annotation)
     --pon_umi2             Panel of Normals VCF for UMI2 mode (needs matching .tbi or .idx)
     --pon_umi4             Panel of Normals VCF for UMI4/strict mode (needs matching .tbi or .idx)
     --germline_resource    Germline resource VCF, e.g. gnomAD (needs matching .tbi or .idx)
-    --cnvkit_reference     CNVkit reference .cnn file
+    --cnvkit_reference     CNVkit reference .cnn file (not needed with --skip_cnvkit)
+
+  Optional stages (all run by default):
+    --skip_cnvkit          Do not run CNVkit
+    --skip_annotation      Do not run ANNOVAR, add_dpaf or the stats summary
+    --skip_mark_artifacts  Do not run cohort artifact marking
+    --skip_multiqc         Do not run MultiQC
 
   Optional arguments:
     --outdir               Output directory (default: results)
@@ -518,6 +562,7 @@ def helpMessage() {
 
   Execution profiles (-profile):
     docker | singularity | apptainer | slurm   (combine, e.g. -profile singularity,slurm)
+    local_test                                 workstation resource caps, use with docker
 
   Params file:
     Instead of passing every --option, point at a YAML params file with -params-file.
@@ -553,12 +598,16 @@ def validate_params() {
     'fastq_dir',
     'bed_file',
     'ref_file',
-    'annovar_dbs_dir',
     'pon_umi2',
     'pon_umi4',
-    'germline_resource',
-    'cnvkit_reference'
+    'germline_resource'
   ]
+  if (!params.skip_annotation) {
+    requiredPaths << 'annovar_dbs_dir'
+  }
+  if (!params.skip_cnvkit) {
+    requiredPaths << 'cnvkit_reference'
+  }
 
   requiredPaths.each { key ->
     def value = params[key]
@@ -583,7 +632,7 @@ def validate_params() {
   indexed_vcf_bundle_paths(params.pon_umi4, 'pon_umi4')
   indexed_vcf_bundle_paths(params.germline_resource, 'germline_resource')
 
-  if (!file(multiqc_config_path()).exists()) {
+  if (!params.skip_multiqc && !file(multiqc_config_path()).exists()) {
     error "MultiQC config path does not exist: ${multiqc_config_path()}"
   }
 }

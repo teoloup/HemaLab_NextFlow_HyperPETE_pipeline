@@ -10,6 +10,7 @@ This is the DSL2 Nextflow implementation of the HyperPETE hematology workflow.
 - `conf/containers.config`: pinned container images.
 - `assets/`: example parameter files.
 - `bin/gencore_multiqc_custom.py`: small helper used to add GenCore and pipeline links to MultiQC.
+- `conf/local_test.config`: resource caps for workstation test runs (`-profile docker,local_test`).
 - `docs/pipeline_overview.dot`: simplified Graphviz overview of the workflow.
 - `multiqc_config.yaml`: MultiQC configuration.
 
@@ -26,6 +27,42 @@ nextflow run main.nf \
 ```
 
 Switch runtime with `-profile singularity` or `-profile apptainer`.
+
+## Optional Stages
+
+Every stage runs by default. These switches turn stages off:
+
+| Switch | Effect |
+|---|---|
+| `--skip_cnvkit` | No CNVkit; `--cnvkit_reference` is not needed |
+| `--skip_annotation` | No ANNOVAR, add_dpaf or stats summary; `--annovar_dbs_dir` is not needed |
+| `--skip_mark_artifacts` | No cohort artifact marking |
+| `--skip_multiqc` | No MultiQC report |
+
+## Local Test Run
+
+On a Windows workstation, run Nextflow inside WSL2 with Docker Desktop's WSL integration. `conf/local_test.config` caps CPUs and memory for a machine with about 12 GB available to WSL, and gives GATK's Java 75% of each container's memory limit.
+
+```bash
+nextflow run main.nf \
+  -profile docker,local_test \
+  -params-file local_test.params.yml \
+  --skip_cnvkit --skip_annotation --skip_mark_artifacts --skip_multiqc \
+  --work_dir /mnt/e/nf_work \
+  -resume
+```
+
+Keep the repository checked out with LF line endings (`.gitattributes` enforces this): bash inside the containers fails on CRLF scripts.
+
+The profile runs containers as the WSL user with root's group added, so the work folder can be deleted without root while gencore can still open its binary.
+
+For a small local germline resource, subset gnomAD on the HPC with both panel BEDs. The primary targets reach up to 919 bp outside the capture regions in 14 places, so a capture-only subset misses some sites:
+
+```bash
+cat Hyper_Hema_primary_targets.bed Hyper_Hema_capture.bed | cut -f1-3 | sort -k1,1 -k2,2n > panel_union.bed
+bcftools view -R panel_union.bed -Oz -o gnomad_panel.vcf.gz gnomad.exomes.r2.1.1.sites.liftover_grch38.vcf.gz
+tabix -p vcf gnomad_panel.vcf.gz
+```
 
 ## Output Model
 
@@ -82,4 +119,4 @@ Use `--keep-important true` to prune each sample directory after a successful ru
 
 ## Containers
 
-Container images are pinned in `conf/containers.config`. Custom images are expected to be pulled from Docker Hub by digest; Docker build contexts and original tool sources are intentionally not included in this repository.
+Container images are pinned in `conf/containers.config` by digest, without a `docker://` prefix. Docker needs the plain name; Singularity and Apptainer get the prefix added by Nextflow. Custom images are expected to be pulled from Docker Hub by digest; Docker build contexts and original tool sources are intentionally not included in this repository.

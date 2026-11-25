@@ -1,2 +1,4 @@
+# Pipeline code runs in Linux containers: keep LF endings even in Windows checkouts.
+* text=auto eol=lf
 *.sh text eol=lf
 *.sbatch text eol=lf

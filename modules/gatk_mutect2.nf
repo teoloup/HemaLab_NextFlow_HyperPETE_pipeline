@@ -14,12 +14,15 @@ process GATK_MUTECT2 {
 
   output:
   tuple val(sample_id), path("$output_vcf"), path("${output_vcf}.tbi"), path("${output_vcf}.stats"), val(mode), emit: vcf
+  tuple val(sample_id), path("*_f1r2.tar.gz"), val(mode), emit: f1r2
   path "$output_bamout", emit: bamout
   path "${output_bamout}.bai", emit: bamout_bai
   path "stout_sterr/*", emit: logs
 
   script:
   def bamout_gatk_bai = output_bamout.replaceAll(/\.bam$/, '') + '.bai'
+  // F1R2 counts feed LearnReadOrientationModel.
+  def f1r2_name = output_vcf.replaceAll(/\.vcf\.gz$/, '') + '_f1r2.tar.gz'
   def ref_name = file(params.ref_file).getName()
   def pon_name = mode == 'strict' ? file(params.pon_umi4).getName() : file(params.pon_umi2).getName()
   def germline_name = file(params.germline_resource).getName()
@@ -39,6 +42,7 @@ process GATK_MUTECT2 {
     --max-reads-per-alignment-start 0 \\
     --panel-of-normals ${pon_name} \\
     --germline-resource ${germline_name} \\
+    --f1r2-tar-gz ${f1r2_name} \\
     > stout_sterr/${sample_id}_${mode}_mutect2.out \\
     2> stout_sterr/${sample_id}_${mode}_mutect2.err
 

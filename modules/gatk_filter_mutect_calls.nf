@@ -6,7 +6,7 @@ process GATK_FILTER_MUTECT_CALLS {
   publishDir { "${params.outdir}/${sample_id}" }, mode: params.publish_mode
 
   input:
-  tuple val(sample_id), path(input_vcf), path(input_vcf_tbi), path(input_vcf_stats), val(mode), val(output_vcf)
+  tuple val(sample_id), path(input_vcf), path(input_vcf_tbi), path(input_vcf_stats), path(orientation_model), val(mode), val(output_vcf)
   path ref_files
 
   output:
@@ -20,6 +20,7 @@ process GATK_FILTER_MUTECT_CALLS {
   gatk FilterMutectCalls \\
     -R ${ref_name} \\
     -V ${input_vcf} \\
+    --ob-priors ${orientation_model} \\
     -O ${output_vcf} \\
     > stout_sterr/${sample_id}_${mode}_filter_mutect_calls.out \\
     2> stout_sterr/${sample_id}_${mode}_filter_mutect_calls.err

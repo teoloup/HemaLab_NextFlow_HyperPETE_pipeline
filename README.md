@@ -28,6 +28,13 @@ nextflow run main.nf \
 
 Switch runtime with `-profile singularity` or `-profile apptainer`.
 
+## Variant Calling
+
+Each UMI mode (umi2 and strict) is called with two callers:
+
+- **Mutect2**, tumor-only with the mode's panel of normals and the germline resource. Mutect2 also writes F1R2 counts; `LearnReadOrientationModel` turns them into priors that `FilterMutectCalls` uses (`--ob-priors`).
+- **VarDict** at 1% allele fraction.
+
 ## Optional Stages
 
 Every stage runs by default. These switches turn stages off:

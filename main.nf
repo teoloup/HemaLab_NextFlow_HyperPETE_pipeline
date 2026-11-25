@@ -24,6 +24,8 @@ include { GATK_ADD_RG as ADD_RG_UMI2 } from './modules/gatk_add_rg'
 include { GATK_ADD_RG as ADD_RG_STRICT } from './modules/gatk_add_rg'
 include { GATK_MUTECT2 as MUTECT_UMI2 } from './modules/gatk_mutect2'
 include { GATK_MUTECT2 as MUTECT_STRICT } from './modules/gatk_mutect2'
+include { GATK_LEARN_READ_ORIENTATION as LEARN_ORIENTATION_UMI2 } from './modules/gatk_learn_read_orientation'
+include { GATK_LEARN_READ_ORIENTATION as LEARN_ORIENTATION_STRICT } from './modules/gatk_learn_read_orientation'
 include { GATK_FILTER_MUTECT_CALLS as FILTER_MUTECT_UMI2 } from './modules/gatk_filter_mutect_calls'
 include { GATK_FILTER_MUTECT_CALLS as FILTER_MUTECT_STRICT } from './modules/gatk_filter_mutect_calls'
 include { BCFTOOLS_NORM as NORM_MUTECT_UMI2 } from './modules/bcftools_norm'
@@ -210,16 +212,32 @@ workflow {
     germline_ch
   )
 
+  // Read-orientation priors from Mutect2's F1R2 counts, one model per UMI mode.
+  LEARN_ORIENTATION_UMI2(
+    MUTECT_UMI2.out.f1r2.map { sample_id, f1r2, mode ->
+      tuple(sample_id, f1r2, mode, "${sample_id}_006_read_orientation_model.tar.gz")
+    }
+  )
+  LEARN_ORIENTATION_STRICT(
+    MUTECT_STRICT.out.f1r2.map { sample_id, f1r2, mode ->
+      tuple(sample_id, f1r2, mode, "${sample_id}_006_read_orientation_model_strict.tar.gz")
+    }
+  )
+
   FILTER_MUTECT_UMI2(
-    MUTECT_UMI2.out.vcf.map { sample_id, vcf, tbi, stats, mode ->
-      tuple(sample_id, vcf, tbi, stats, mode, "${sample_id}_006_filtered.vcf.gz")
-    },
+    MUTECT_UMI2.out.vcf
+      .join(LEARN_ORIENTATION_UMI2.out.model)
+      .map { sample_id, vcf, tbi, stats, mode, model, _model_mode ->
+        tuple(sample_id, vcf, tbi, stats, model, mode, "${sample_id}_006_filtered.vcf.gz")
+      },
     ref_bundle_ch
   )
   FILTER_MUTECT_STRICT(
-    MUTECT_STRICT.out.vcf.map { sample_id, vcf, tbi, stats, mode ->
-      tuple(sample_id, vcf, tbi, stats, mode, "${sample_id}_006_filtered_strict.vcf.gz")
-    },
+    MUTECT_STRICT.out.vcf
+      .join(LEARN_ORIENTATION_STRICT.out.model)
+      .map { sample_id, vcf, tbi, stats, mode, model, _model_mode ->
+        tuple(sample_id, vcf, tbi, stats, model, mode, "${sample_id}_006_filtered_strict.vcf.gz")
+      },
     ref_bundle_ch
   )
 

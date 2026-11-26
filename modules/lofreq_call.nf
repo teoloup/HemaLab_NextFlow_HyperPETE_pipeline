@@ -24,10 +24,18 @@ process LOFREQ_CALL {
   // count less. Mismatches at known variant positions (gnomAD) are not counted.
   def src_qual = params.lofreq_source_quality ? "--src-qual --ign-vcf ${known_sites}" : ''
   def prefix = "${sample_id}_${mode}"
+  // fgbio consensus reads carry a per-base tag 'ad' (the depth of one strand).
+  // LoFreq keeps its own deletion alignment quality in a tag of that name (and
+  // the insertion one in 'ai') and uses such a tag when it finds one, so it
+  // would call no deletions. In fgbio mode both tags are removed first.
+  def strip_tags = params.consensus == 'fgbio'
+  def lofreq_input = strip_tags ? "${prefix}_input.bam" : "${bam}"
+  def strip_cmd = strip_tags ? "samtools view -b -@ ${task.cpus} --remove-tag ad,ai -o ${prefix}_input.bam ${bam} 2> stout_sterr/${prefix}_remove_tags.err" : ''
   """
   mkdir -p stout_sterr
+  ${strip_cmd}
 
-  lofreq viterbi -f ${ref_name} ${bam} \\
+  lofreq viterbi -f ${ref_name} ${lofreq_input} \\
     2> stout_sterr/${prefix}_lofreq_viterbi.err \\
     | samtools sort -@ ${task.cpus} -o ${prefix}_viterbi.bam - \\
     2> stout_sterr/${prefix}_lofreq_sort.err
@@ -49,6 +57,6 @@ process LOFREQ_CALL {
     2> stout_sterr/${prefix}_lofreq_call.err
 
   # The realigned BAMs are only needed for calling.
-  rm -f ${prefix}_viterbi.bam ${prefix}_indelqual.bam ${prefix}_indelqual.bam.bai
+  rm -f ${prefix}_input.bam ${prefix}_viterbi.bam ${prefix}_indelqual.bam ${prefix}_indelqual.bam.bai
   """
 }

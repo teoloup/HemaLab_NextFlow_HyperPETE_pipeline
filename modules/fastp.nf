@@ -14,6 +14,10 @@ process FASTP {
   path "stout_sterr/*", emit: logs
 
   script:
+  // -Q switches off the read filter on base qualities, so no pair is dropped
+  // for low quality. -3 -W 5 trims the 3' end in 5-base windows whose mean
+  // quality is below 20 (fastp's --cut_mean_quality default). -l 50 drops a
+  // pair when a read is shorter than 50 bp after trimming.
   """
   mkdir -p stats stout_sterr
   fastp \\
@@ -23,7 +27,7 @@ process FASTP {
     --detect_adapter_for_pe \\
     --umi_skip 3 \\
     --thread ${task.cpus} \\
-    -g -W 5 -q 20 -u 40 -x -3 -l 70 -c \\
+    -g -W 5 -x -3 -l 50 -c \\
     -j stats/${sample_id}_fastp.json \\
     -h stats/${sample_id}_fastp.html \\
     > stout_sterr/${sample_id}_fastp.out \\

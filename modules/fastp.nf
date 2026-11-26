@@ -1,3 +1,7 @@
+// fastp cuts the 3-base UMI and the 3 bases after it (--umi_skip 3) from the
+// start of each read before any trimming, and writes the two UMIs at the end
+// of the read name, R1's first and without a prefix (...:AAT_GTC). gencore
+// reads them from there, and fgbio CopyUmiFromReadName copies them into RX.
 process FASTP {
   tag "$sample_id"
   label 'fastp'
@@ -23,7 +27,7 @@ process FASTP {
   fastp \\
     -i ${r1} -I ${r2} \\
     -o ${sample_id}_R1_trimmed.fastq.gz -O ${sample_id}_R2_trimmed.fastq.gz \\
-    -Q --umi --umi_loc per_read --umi_len 3 --umi_prefix UMI \\
+    -Q --umi --umi_loc per_read --umi_len 3 \\
     --detect_adapter_for_pe \\
     --umi_skip 3 \\
     --thread ${task.cpus} \\

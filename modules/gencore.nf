@@ -1,3 +1,5 @@
+// gencore takes the UMI pair from the end of the read name, after the last
+// ':'. Without -u it detects that fastp wrote the names without a prefix.
 process GENCORE {
   tag "$sample_id:$mode"
   label 'gencore'
@@ -23,7 +25,7 @@ process GENCORE {
     -i ${bam} \\
     -o ${output_bam} \\
     -r ${ref_name} \\
-    -s ${umi_support} -u UMI \\
+    -s ${umi_support} \\
     -b ${bed_file} \\
     --html stats/${sample_id}_gencore_${mode}.html \\
     --json stats/${sample_id}_gencore_${mode}.json \\

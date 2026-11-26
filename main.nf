@@ -212,9 +212,10 @@ workflow {
   )
 
   // VarDict and LoFreq count both mates of a pair where they overlap, so one
-  // molecule shows as two reads. With --clip_overlaps they get BAMs in which
-  // fgbio ClipBam has clipped the overlaps. Mutect2 already counts each pair
-  // once, and Manta, CNVkit and the coverage stats keep the unclipped BAMs.
+  // molecule shows as two reads. With --clip_overlaps (the default) they get
+  // BAMs in which fgbio ClipBam has clipped the overlaps. Mutect2 already
+  // counts each pair once, and Manta, CNVkit and the coverage stats keep the
+  // unclipped BAMs.
   def vd_lf_umi2_bam_ch = INDEX_RG_UMI2.out.indexed_bam
   def vd_lf_strict_bam_ch = INDEX_RG_STRICT.out.indexed_bam
   if (params.clip_overlaps) {
@@ -698,7 +699,7 @@ def helpMessage() {
     --min_pass_callers     Callers that must report PASS for the merged FILTER=PASS (default: 2)
     --veto_filters         Caller filters that block PASS anyway (default: germline,panel_of_normals)
     --require_umi2_call    PASS also needs a call in umi2 mode; strict-only calls get StrictOnly (default: true)
-    --clip_overlaps        Clip overlapping mates for VarDict and LoFreq, so a molecule counts once (default: false)
+    --clip_overlaps        Clip overlapping mates for VarDict and LoFreq, so a molecule counts once (default: true)
     --lofreq_source_quality  LoFreq source quality, with known sites from the germline resource (default: true)
     --sv_artifact_threshold  Batch fraction that marks a recurrent Manta SV (default: 0.5)
     --sv_artifact_window     Extra bp allowed between matching SV breakpoints (default: 10)

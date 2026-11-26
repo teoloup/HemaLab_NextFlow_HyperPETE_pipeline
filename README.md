@@ -36,16 +36,18 @@ Switch runtime with `-profile singularity` or `-profile apptainer`.
 
 Each sample gets two consensus BAMs: umi2 (molecules seen in at least 2 read pairs) and strict (duplex only, both strands seen). `--consensus` picks the tool:
 
-- `gencore` (default) works on the fastp-trimmed, aligned reads, with the UMIs that fastp moved into the read names.
-- `fgbio` follows the [fgbio best-practice pipeline](https://github.com/fulcrumgenomics/fgbio/blob/main/docs/best-practice-consensus-pipeline.md) from the raw FASTQs.
+Both tools start from the same fastp-trimmed alignment. fastp cuts the 3-base UMI and the next 3 bases from the start of each read, before any trimming, and writes the two UMIs at the end of the read name, R1's first and without a prefix (`...:AAT_GTC`).
+
+- `gencore` (default) reads the UMIs from the read names.
+- `fgbio` follows the [fgbio best-practice pipeline](https://github.com/fulcrumgenomics/fgbio/blob/main/docs/best-practice-consensus-pipeline.md) from the grouping step on.
 
 The fgbio path runs these steps:
 
-1. `FastqToBam` cuts the UMIs with the read structure `3M3S+T 3M3S+T` (`--fgbio_read_structure`).
-2. `CorrectUmis` keeps a read pair only when both 3-base UMIs are on the kit list, `assets/hyperpete_umis.txt` (the 16 UMIs of the KAPA HyperPETE guide). The 16 UMIs differ in at least 2 positions, so a UMI with one sequencing error is equally close to several kit UMIs; CorrectUmis drops such pairs instead of guessing.
-3. `bwa mem -p -K 150000000 -Y` and `ZipperBams` align the reads and carry the UMIs over.
-4. `GroupReadsByUmi --strategy Paired` groups both strands of each molecule.
-5. `CallDuplexConsensusReads` runs once (`--fgbio_consensus_args`), and the consensus reads are aligned again.
+1. `samtools fixmate` adds the mate's mapping quality (`MQ`), which `GroupReadsByUmi` needs and bwa does not write, and `samtools addreplacerg` gives the reads a read group with the sample name, which the consensus reads inherit. Both run on bwa's output, where the reads of a pair are still next to each other.
+2. `CopyUmiFromReadName --umi-delimiter _` copies the UMI pair from the read name into `RX` (`AAT_GTC` becomes `AAT-GTC`).
+3. `CorrectUmis` keeps a read pair only when both 3-base UMIs are on the kit list, `assets/hyperpete_umis.txt` (the 16 UMIs of the KAPA HyperPETE guide). The 16 UMIs differ in at least 2 positions, so a UMI with one sequencing error is equally close to several kit UMIs; CorrectUmis drops such pairs instead of guessing.
+4. `GroupReadsByUmi --strategy Paired` groups both strands of each molecule. It drops secondary and supplementary records, so the `bwa mem -M` of the shared alignment does not matter here.
+5. `CallDuplexConsensusReads` runs once (`--fgbio_consensus_args`). Its reads are unaligned, so `bwa mem -p -K 150000000 -Y` and `ZipperBams` align them again; `-Y` soft-clips supplementary alignments, which keeps the per-base consensus tags in step with the bases.
 6. `FilterConsensusReads` runs once per mode:
 
 | Mode | Parameter | Default |
@@ -55,7 +57,7 @@ The fgbio path runs these steps:
 
 `--min-reads` takes the total, the better strand and the other strand. The 0 in the umi2 rule keeps single-strand molecules of 2 or more reads, like gencore `-s 2`. The base error rates match the gencore ratio thresholds of 0.8 and 0.9. Unlike gencore, fgbio computes each consensus base quality from the raw reads, which LoFreq uses directly. Duplex bases reach Q90, the two strand qualities added up. Manta reads qualities only up to Q70, so in fgbio mode `CAP_BASE_QUALITY` gives Manta a copy with qualities capped at Q70; the small-variant callers keep fgbio's values.
 
-fgbio writes its metrics to `stats/`: UMI correction (`*_fgbio_correct_umis.txt`), family sizes, grouping, consensus calling and duplex metrics (`*_fgbio_duplex.*`). `FGBIO_ERROR_RATE` adds the error rate per read position and substitution type of the final umi2 and strict BAMs (`*_umi2_fgbio_error_rate.error_rate_by_read_position.txt` and `.pdf`, and the same for strict): only bases inside the panel BED count, positions of `--germline_resource` are skipped, and all 12 substitution types are kept in the read's own orientation, so T>C and A>G are reported apart. In fgbio mode, MultiQC gets these files instead of the gencore reports. Both modes keep fastp, FastQC, flagstat and the coverage before consensus, which come from the fastp-trimmed alignment, so fgbio mode aligns the raw reads a second time.
+fgbio writes its metrics to `stats/`: UMI correction (`*_fgbio_correct_umis.txt`), family sizes, grouping, consensus calling and duplex metrics (`*_fgbio_duplex.*`). `FGBIO_ERROR_RATE` adds the error rate per read position and substitution type of the final umi2 and strict BAMs (`*_umi2_fgbio_error_rate.error_rate_by_read_position.txt` and `.pdf`, and the same for strict): only bases inside the panel BED count, positions of `--germline_resource` are skipped, and all 12 substitution types are kept in the read's own orientation, so T>C and A>G are reported apart. In fgbio mode, MultiQC gets these files instead of the gencore reports. Both modes share fastp, FastQC, the alignment, flagstat and the coverage before consensus.
 
 ## Variant Calling and Merge
 

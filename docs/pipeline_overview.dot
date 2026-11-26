@@ -76,8 +76,7 @@ digraph HemaLab_HyperPETE_Nextflow {
     gencore_umi2 [label="GENCORE_UMI2\nstandard consensus", fillcolor="#e3f4e8"];
     gencore_strict [label="GENCORE_STRICT\nstrict duplex consensus", fillcolor="#e3f4e8"];
 
-    fgbio_fastq_to_bam [label="FGBIO_FASTQ_TO_BAM\nread-structure UMIs,\nCorrectUmis on the 16 kit UMIs", fillcolor="#fff4d6"];
-    fgbio_align_raw [label="FASTQ_RAW_FGBIO, BWA_RAW_FGBIO,\nZIPPER_RAW_FGBIO", fillcolor="#fff4d6"];
+    fgbio_copy_umi [label="SAMTOOLS_FIXMATE, FGBIO_COPY_UMI\nmate tags, read group, UMIs to RX,\nCorrectUmis on the 16 kit UMIs", fillcolor="#fff4d6"];
     fgbio_group [label="FGBIO_GROUP_READS_BY_UMI\npaired strategy", fillcolor="#fff4d6"];
     fgbio_duplex_metrics [label="FGBIO_COLLECT_DUPLEX_METRICS", fillcolor="#fff4d6"];
     fgbio_consensus [label="FGBIO_CALL_DUPLEX_CONSENSUS", fillcolor="#fff4d6"];
@@ -228,10 +227,9 @@ digraph HemaLab_HyperPETE_Nextflow {
   gencore_umi2 -> sort_umi2 -> index_umi2 -> add_rg_umi2 -> index_rg_umi2;
   gencore_strict -> sort_strict -> index_strict -> add_rg_strict -> index_rg_strict;
 
-  input_fastq -> fgbio_fastq_to_bam [label="--consensus fgbio", style=dashed];
-  references -> fgbio_align_raw;
+  samtools_view -> fgbio_copy_umi [label="--consensus fgbio", style=dashed];
   references -> fgbio_align_consensus;
-  fgbio_fastq_to_bam -> fgbio_align_raw -> fgbio_group -> fgbio_consensus -> fgbio_align_consensus;
+  fgbio_copy_umi -> fgbio_group -> fgbio_consensus -> fgbio_align_consensus;
   fgbio_group -> fgbio_duplex_metrics;
   fgbio_align_consensus -> fgbio_filter_umi2 -> sort_umi2;
   fgbio_align_consensus -> fgbio_filter_strict -> sort_strict;

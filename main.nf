@@ -20,12 +20,10 @@ include { MOSDEPTH as MOSDEPTH_BEFORE } from './modules/mosdepth'
 include { MOSDEPTH as MOSDEPTH_AFTER } from './modules/mosdepth'
 include { GENCORE as GENCORE_UMI2 } from './modules/gencore'
 include { GENCORE as GENCORE_STRICT } from './modules/gencore'
-include { FGBIO_FASTQ_TO_BAM } from './modules/fgbio_fastq_to_bam'
-include { SAMTOOLS_FASTQ as FASTQ_RAW_FGBIO } from './modules/samtools_fastq'
+include { SAMTOOLS_FIXMATE } from './modules/samtools_fixmate'
+include { FGBIO_COPY_UMI } from './modules/fgbio_copy_umi'
 include { SAMTOOLS_FASTQ as FASTQ_CONSENSUS_FGBIO } from './modules/samtools_fastq'
-include { BWA_MEM_INTERLEAVED as BWA_RAW_FGBIO } from './modules/bwa_mem_interleaved'
 include { BWA_MEM_INTERLEAVED as BWA_CONSENSUS_FGBIO } from './modules/bwa_mem_interleaved'
-include { FGBIO_ZIPPER_BAMS as ZIPPER_RAW_FGBIO } from './modules/fgbio_zipper_bams'
 include { FGBIO_ZIPPER_BAMS as ZIPPER_CONSENSUS_FGBIO } from './modules/fgbio_zipper_bams'
 include { FGBIO_GROUP_READS_BY_UMI } from './modules/fgbio_group_reads_by_umi'
 include { FGBIO_COLLECT_DUPLEX_METRICS } from './modules/fgbio_collect_duplex_metrics'
@@ -182,35 +180,21 @@ workflow {
   )
 
   // UMI consensus, two BAMs per sample: umi2 (at least 2 reads per molecule)
-  // and strict (duplex only). gencore works on the trimmed, aligned reads;
-  // fgbio starts again from the raw FASTQs, because its read structure
-  // extracts the UMIs itself, and checks them against the 16 kit UMIs.
+  // and strict (duplex only). Both tools start from the fastp-trimmed
+  // alignment, where fastp wrote the UMI pair at the end of each read name.
+  // gencore reads it from there; fgbio copies it into RX and checks it
+  // against the 16 kit UMIs. GroupReadsByUmi needs the mate's mapping quality
+  // (MQ), which bwa does not write, so samtools fixmate adds it first, on
+  // bwa's output where the reads are still grouped by name. GroupReadsByUmi
+  // drops secondary and supplementary records, so the bwa -M does not matter.
   def consensus_umi2_ch = channel.empty()
   def consensus_strict_ch = channel.empty()
   def consensus_stats_umi2_ch = channel.empty()
   def consensus_stats_strict_ch = channel.empty()
   if (params.consensus == 'fgbio') {
-    FGBIO_FASTQ_TO_BAM(read_pairs_ch, fgbio_umi_file_ch)
-    FASTQ_RAW_FGBIO(
-      FGBIO_FASTQ_TO_BAM.out.bam.map { sample_id, ubam ->
-        tuple(sample_id, ubam, 'raw', "${sample_id}_fgbio_raw.fastq.gz")
-      }
-    )
-    BWA_RAW_FGBIO(
-      FASTQ_RAW_FGBIO.out.fastq.map { sample_id, fastq, mode ->
-        tuple(sample_id, fastq, mode, "${sample_id}_fgbio_raw.sam")
-      },
-      ref_bundle_ch
-    )
-    ZIPPER_RAW_FGBIO(
-      BWA_RAW_FGBIO.out.sam
-        .join(FGBIO_FASTQ_TO_BAM.out.bam)
-        .map { sample_id, sam, mode, ubam ->
-          tuple(sample_id, sam, ubam, mode, "${sample_id}_fgbio_mapped.bam")
-        },
-      ref_bundle_ch
-    )
-    FGBIO_GROUP_READS_BY_UMI(ZIPPER_RAW_FGBIO.out.bam)
+    SAMTOOLS_FIXMATE(SAMTOOLS_VIEW.out.bam)
+    FGBIO_COPY_UMI(SAMTOOLS_FIXMATE.out.bam, fgbio_umi_file_ch)
+    FGBIO_GROUP_READS_BY_UMI(FGBIO_COPY_UMI.out.bam)
     FGBIO_COLLECT_DUPLEX_METRICS(FGBIO_GROUP_READS_BY_UMI.out.bam)
     FGBIO_CALL_DUPLEX_CONSENSUS(FGBIO_GROUP_READS_BY_UMI.out.bam)
     FASTQ_CONSENSUS_FGBIO(
@@ -246,7 +230,7 @@ workflow {
     )
     consensus_umi2_ch = FILTER_CONSENSUS_UMI2.out.bam
     consensus_strict_ch = FILTER_CONSENSUS_STRICT.out.bam
-    consensus_stats_umi2_ch = FGBIO_FASTQ_TO_BAM.out.stats
+    consensus_stats_umi2_ch = FGBIO_COPY_UMI.out.stats
       .mix(FGBIO_GROUP_READS_BY_UMI.out.stats)
       .mix(FGBIO_CALL_DUPLEX_CONSENSUS.out.stats)
     consensus_stats_strict_ch = FGBIO_COLLECT_DUPLEX_METRICS.out.stats
@@ -829,7 +813,6 @@ def helpMessage() {
   UMI consensus:
     --consensus            gencore (default) or fgbio
     --fgbio_umi_file       Known UMIs, one per line (default: assets/hyperpete_umis.txt)
-    --fgbio_read_structure fgbio read structures of R1 and R2 (default: 3M3S+T 3M3S+T)
     --fgbio_consensus_args Options for CallDuplexConsensusReads
     --fgbio_umi2_filter    FilterConsensusReads options for the umi2 BAM
     --fgbio_strict_filter  FilterConsensusReads options for the strict BAM

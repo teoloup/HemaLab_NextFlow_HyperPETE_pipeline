@@ -12,7 +12,7 @@ process LOFREQ_CALL {
   tuple val(sample_id), path(bam), path(bai), val(mode), val(output_vcf)
   path ref_files
   path bed_file
-  path dbsnp_files
+  path known_sites
 
   output:
   tuple val(sample_id), path("$output_vcf"), val(mode), emit: vcf
@@ -20,8 +20,9 @@ process LOFREQ_CALL {
 
   script:
   def ref_name = file(params.ref_file).getName()
-  // Source quality needs known germline sites to ignore, so it is only switched on with dbSNP.
-  def src_qual = params.lofreq_dbsnp ? "--src-qual --ign-vcf ${file(params.lofreq_dbsnp).getName()}" : ''
+  // Source quality: reads with two or more mismatches, a sign of mismapping,
+  // count less. Mismatches at known variant positions (gnomAD) are not counted.
+  def src_qual = params.lofreq_source_quality ? "--src-qual --ign-vcf ${known_sites}" : ''
   def prefix = "${sample_id}_${mode}"
   """
   mkdir -p stout_sterr

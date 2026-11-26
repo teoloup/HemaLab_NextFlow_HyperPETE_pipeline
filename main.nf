@@ -34,6 +34,7 @@ include { BCFTOOLS_NORM as NORM_VARDICT_UMI2 } from './modules/bcftools_norm'
 include { BCFTOOLS_NORM as NORM_VARDICT_STRICT } from './modules/bcftools_norm'
 include { VARDICT as VARDICT_UMI2 } from './modules/vardict'
 include { VARDICT as VARDICT_STRICT } from './modules/vardict'
+include { PREPARE_LOFREQ_KNOWN_SITES } from './modules/prepare_lofreq_known_sites'
 include { LOFREQ_CALL as LOFREQ_UMI2 } from './modules/lofreq_call'
 include { LOFREQ_CALL as LOFREQ_STRICT } from './modules/lofreq_call'
 include { BCFTOOLS_NORM as NORM_LOFREQ_UMI2 } from './modules/bcftools_norm'
@@ -79,8 +80,6 @@ workflow {
   // Inputs of optional stages are only resolved when the stage runs.
   def annovar_dbs_ch = params.skip_annotation ? channel.empty() : channel.value(file(params.annovar_dbs_dir))
   def cnvkit_ref_ch = params.skip_cnvkit ? channel.empty() : channel.value(file(params.cnvkit_reference))
-  // dbSNP is optional: with it, LoFreq computes source quality while ignoring known SNPs.
-  def lofreq_dbsnp_ch = params.lofreq_dbsnp ? channel.value(indexed_vcf_bundle(params.lofreq_dbsnp, 'lofreq_dbsnp')) : channel.value([])
   def merge_script_ch = channel.value(file("${baseDir}/bin/merge_caller_vcfs.py"))
   def mark_sv_script_ch = channel.value(file("${baseDir}/bin/mark_sv_artifacts.py"))
   multiqc_config_ch = Channel.value(file(multiqc_config_path()))
@@ -303,13 +302,20 @@ workflow {
     .mix(NORM_VARDICT_STRICT.out.vcf.map { sample_id, vcf, tbi, mode -> tuple(sample_id, 'VarDict:strict', vcf) })
 
   if (!params.skip_lofreq) {
+    // Known variant positions for LoFreq source quality, from the germline resource.
+    def lofreq_known_sites_ch = channel.value([])
+    if (params.lofreq_source_quality) {
+      PREPARE_LOFREQ_KNOWN_SITES(germline_ch, bed_ch)
+      // Its inputs are values, so the output is a value both modes can reuse.
+      lofreq_known_sites_ch = PREPARE_LOFREQ_KNOWN_SITES.out.vcf
+    }
     LOFREQ_UMI2(
       INDEX_RG_UMI2.out.indexed_bam.map { sample_id, bam, bai ->
         tuple(sample_id, bam, bai, 'umi2', "${sample_id}_LoFreq.vcf")
       },
       ref_bundle_ch,
       bed_ch,
-      lofreq_dbsnp_ch
+      lofreq_known_sites_ch
     )
     LOFREQ_STRICT(
       INDEX_RG_STRICT.out.indexed_bam.map { sample_id, bam, bai ->
@@ -317,7 +323,7 @@ workflow {
       },
       ref_bundle_ch,
       bed_ch,
-      lofreq_dbsnp_ch
+      lofreq_known_sites_ch
     )
     NORM_LOFREQ_UMI2(
       LOFREQ_UMI2.out.vcf.map { sample_id, vcf, mode ->
@@ -657,7 +663,7 @@ def helpMessage() {
     --min_pass_callers     Callers that must report PASS for the merged FILTER=PASS (default: 2)
     --veto_filters         Caller filters that block PASS anyway (default: germline,panel_of_normals)
     --require_umi2_call    PASS also needs a call in umi2 mode; strict-only calls get StrictOnly (default: true)
-    --lofreq_dbsnp         dbSNP VCF for LoFreq source quality (optional, needs .tbi)
+    --lofreq_source_quality  LoFreq source quality, with known sites from the germline resource (default: true)
     --sv_artifact_threshold  Batch fraction that marks a recurrent Manta SV (default: 0.5)
     --sv_artifact_window     Extra bp allowed between matching SV breakpoints (default: 10)
 
@@ -750,9 +756,6 @@ def validate_params() {
   indexed_vcf_bundle_paths(params.pon_umi2, 'pon_umi2')
   indexed_vcf_bundle_paths(params.pon_umi4, 'pon_umi4')
   indexed_vcf_bundle_paths(params.germline_resource, 'germline_resource')
-  if (params.lofreq_dbsnp) {
-    indexed_vcf_bundle_paths(params.lofreq_dbsnp, 'lofreq_dbsnp')
-  }
 
   if (!params.skip_multiqc && !file(multiqc_config_path()).exists()) {
     error "MultiQC config path does not exist: ${multiqc_config_path()}"

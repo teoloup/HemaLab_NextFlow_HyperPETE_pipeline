@@ -127,6 +127,7 @@ digraph HemaLab_HyperPETE_Nextflow {
     norm_vardict_umi2 [label="NORM_VARDICT_UMI2\n+ .tbi", fillcolor="#f1e6ff"];
     norm_vardict_strict [label="NORM_VARDICT_STRICT\n+ .tbi", fillcolor="#f1e6ff"];
 
+    lofreq_known_sites [label="PREPARE_LOFREQ_KNOWN_SITES\ngnomAD sites in the panel", fillcolor="#f1e6ff"];
     lofreq_umi2 [label="LOFREQ_UMI2\nviterbi, indelqual, call", fillcolor="#f1e6ff"];
     lofreq_strict [label="LOFREQ_STRICT\nviterbi, indelqual, call", fillcolor="#f1e6ff"];
     norm_lofreq_umi2 [label="NORM_LOFREQ_UMI2\n+ .tbi", fillcolor="#f1e6ff"];
@@ -196,6 +197,9 @@ digraph HemaLab_HyperPETE_Nextflow {
   references -> vardict_strict;
   references -> lofreq_umi2;
   references -> lofreq_strict;
+  references -> lofreq_known_sites;
+  lofreq_known_sites -> lofreq_umi2 [label="source quality"];
+  lofreq_known_sites -> lofreq_strict;
   references -> call_regions;
   references -> table_final;
   references -> table_marked;

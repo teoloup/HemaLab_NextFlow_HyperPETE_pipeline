@@ -37,7 +37,7 @@ Each UMI mode (umi2 and strict) is called with three callers:
 
 - **Mutect2**, tumor-only with the mode's panel of normals and the germline resource. Mutect2 also writes F1R2 counts; `LearnReadOrientationModel` turns them into priors that `FilterMutectCalls` uses (`--ob-priors`).
 - **VarDict** at 1% allele fraction.
-- **LoFreq**: Viterbi realignment, sorting, Dindel indel qualities, then `lofreq call-parallel --call-indels` on the panel BED. GATK BQSR is not used because it is not recommended for small panels. With `--lofreq_dbsnp`, LoFreq also computes source quality while ignoring known SNPs.
+- **LoFreq**: Viterbi realignment, sorting, Dindel indel qualities, then `lofreq call-parallel --call-indels` on the panel BED. GATK BQSR is not used because it is not recommended for small panels. With `--lofreq_source_quality` (default true), LoFreq also uses source quality: reads with two or more mismatches or indels, a sign of mismapping, count less, and mismatches at known variant positions are not counted. `PREPARE_LOFREQ_KNOWN_SITES` takes those positions from `--germline_resource` (gnomAD), cut to the panel BED and to the CHROM, POS, REF and ALT columns, because LoFreq cannot read the long annotated gnomAD lines.
 
 All caller VCFs go through `bcftools norm -m -`, then `bin/merge_caller_vcfs.py` merges the six VCFs of a sample into `<sample>_umi2_and_strict_merged.vcf`. Records are matched on CHROM, POS, REF and ALT; variants that callers write differently, such as complex VarDict calls, are not matched. The merged record keeps everything and adds comparable summaries:
 

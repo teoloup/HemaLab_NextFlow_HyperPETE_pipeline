@@ -34,6 +34,10 @@ include { BCFTOOLS_NORM as NORM_VARDICT_UMI2 } from './modules/bcftools_norm'
 include { BCFTOOLS_NORM as NORM_VARDICT_STRICT } from './modules/bcftools_norm'
 include { VARDICT as VARDICT_UMI2 } from './modules/vardict'
 include { VARDICT as VARDICT_STRICT } from './modules/vardict'
+include { SORT_BY_NAME as SORT_BY_NAME_UMI2 } from './modules/clip_overlaps'
+include { SORT_BY_NAME as SORT_BY_NAME_STRICT } from './modules/clip_overlaps'
+include { FGBIO_CLIP_OVERLAPS as CLIP_OVERLAPS_UMI2 } from './modules/clip_overlaps'
+include { FGBIO_CLIP_OVERLAPS as CLIP_OVERLAPS_STRICT } from './modules/clip_overlaps'
 include { PREPARE_LOFREQ_KNOWN_SITES } from './modules/prepare_lofreq_known_sites'
 include { LOFREQ_CALL as LOFREQ_UMI2 } from './modules/lofreq_call'
 include { LOFREQ_CALL as LOFREQ_STRICT } from './modules/lofreq_call'
@@ -94,6 +98,7 @@ workflow {
     samtools     : 'samtools --version',
     mosdepth     : 'mosdepth --version',
     gencore      : 'gencore --version 2>&1',
+    fgbio        : 'fgbio --version 2>&1 | grep -o "Version: [0-9.]*"',
     gatk         : 'gatk --version',
     bcftools     : 'bcftools --version',
     vardict      : 'VarDict --version 2>&1 | head -n 5',
@@ -113,6 +118,7 @@ workflow {
   if (params.skip_multiqc) { skipped_tools << 'multiqc' }
   if (params.skip_lofreq) { skipped_tools << 'lofreq' }
   if (params.skip_manta) { skipped_tools << 'manta' }
+  if (!params.clip_overlaps) { skipped_tools << 'fgbio' }
 
   version_probe_ch = Channel.fromList(
     version_commands
@@ -205,6 +211,35 @@ workflow {
     bed_ch
   )
 
+  // VarDict and LoFreq count both mates of a pair where they overlap, so one
+  // molecule shows as two reads. With --clip_overlaps they get BAMs in which
+  // fgbio ClipBam has clipped the overlaps. Mutect2 already counts each pair
+  // once, and Manta, CNVkit and the coverage stats keep the unclipped BAMs.
+  def vd_lf_umi2_bam_ch = INDEX_RG_UMI2.out.indexed_bam
+  def vd_lf_strict_bam_ch = INDEX_RG_STRICT.out.indexed_bam
+  if (params.clip_overlaps) {
+    SORT_BY_NAME_UMI2(
+      INDEX_RG_UMI2.out.indexed_bam.map { sample_id, bam, bai -> tuple(sample_id, bam, bai, 'umi2') }
+    )
+    SORT_BY_NAME_STRICT(
+      INDEX_RG_STRICT.out.indexed_bam.map { sample_id, bam, bai -> tuple(sample_id, bam, bai, 'strict') }
+    )
+    CLIP_OVERLAPS_UMI2(
+      SORT_BY_NAME_UMI2.out.bam.map { sample_id, bam, mode ->
+        tuple(sample_id, bam, mode, "${sample_id}_005_RG_clipped.bam")
+      },
+      ref_bundle_ch
+    )
+    CLIP_OVERLAPS_STRICT(
+      SORT_BY_NAME_STRICT.out.bam.map { sample_id, bam, mode ->
+        tuple(sample_id, bam, mode, "${sample_id}_005_RG_strict_clipped.bam")
+      },
+      ref_bundle_ch
+    )
+    vd_lf_umi2_bam_ch = CLIP_OVERLAPS_UMI2.out.indexed_bam
+    vd_lf_strict_bam_ch = CLIP_OVERLAPS_STRICT.out.indexed_bam
+  }
+
   MUTECT_UMI2(
     INDEX_RG_UMI2.out.indexed_bam.map { sample_id, bam, bai ->
       tuple(sample_id, bam, bai, 'umi2', "${sample_id}_006_Mutect.vcf.gz", "${sample_id}_006_Mutect_bamout.bam")
@@ -267,14 +302,14 @@ workflow {
   )
 
   VARDICT_UMI2(
-    INDEX_RG_UMI2.out.indexed_bam.map { sample_id, bam, bai ->
+    vd_lf_umi2_bam_ch.map { sample_id, bam, bai ->
       tuple(sample_id, bam, bai, 'umi2', "${sample_id}_VarDict0.01.vcf")
     },
     ref_bundle_ch,
     bed_ch
   )
   VARDICT_STRICT(
-    INDEX_RG_STRICT.out.indexed_bam.map { sample_id, bam, bai ->
+    vd_lf_strict_bam_ch.map { sample_id, bam, bai ->
       tuple(sample_id, bam, bai, 'strict', "${sample_id}_VarDict0.01_strict.vcf")
     },
     ref_bundle_ch,
@@ -310,7 +345,7 @@ workflow {
       lofreq_known_sites_ch = PREPARE_LOFREQ_KNOWN_SITES.out.vcf
     }
     LOFREQ_UMI2(
-      INDEX_RG_UMI2.out.indexed_bam.map { sample_id, bam, bai ->
+      vd_lf_umi2_bam_ch.map { sample_id, bam, bai ->
         tuple(sample_id, bam, bai, 'umi2', "${sample_id}_LoFreq.vcf")
       },
       ref_bundle_ch,
@@ -318,7 +353,7 @@ workflow {
       lofreq_known_sites_ch
     )
     LOFREQ_STRICT(
-      INDEX_RG_STRICT.out.indexed_bam.map { sample_id, bam, bai ->
+      vd_lf_strict_bam_ch.map { sample_id, bam, bai ->
         tuple(sample_id, bam, bai, 'strict', "${sample_id}_LoFreq_strict.vcf")
       },
       ref_bundle_ch,
@@ -663,6 +698,7 @@ def helpMessage() {
     --min_pass_callers     Callers that must report PASS for the merged FILTER=PASS (default: 2)
     --veto_filters         Caller filters that block PASS anyway (default: germline,panel_of_normals)
     --require_umi2_call    PASS also needs a call in umi2 mode; strict-only calls get StrictOnly (default: true)
+    --clip_overlaps        Clip overlapping mates for VarDict and LoFreq, so a molecule counts once (default: false)
     --lofreq_source_quality  LoFreq source quality, with known sites from the germline resource (default: true)
     --sv_artifact_threshold  Batch fraction that marks a recurrent Manta SV (default: 0.5)
     --sv_artifact_window     Extra bp allowed between matching SV breakpoints (default: 10)

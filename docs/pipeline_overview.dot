@@ -122,6 +122,8 @@ digraph HemaLab_HyperPETE_Nextflow {
     norm_mutect_umi2 [label="NORM_MUTECT_UMI2\n+ .tbi", fillcolor="#f1e6ff"];
     norm_mutect_strict [label="NORM_MUTECT_STRICT\n+ .tbi", fillcolor="#f1e6ff"];
 
+    clip_umi2 [label="SORT_BY_NAME_UMI2,\nCLIP_OVERLAPS_UMI2\n(--clip_overlaps)", fillcolor="#f1e6ff", style="filled,dashed"];
+    clip_strict [label="SORT_BY_NAME_STRICT,\nCLIP_OVERLAPS_STRICT\n(--clip_overlaps)", fillcolor="#f1e6ff", style="filled,dashed"];
     vardict_umi2 [label="VARDICT_UMI2", fillcolor="#f1e6ff"];
     vardict_strict [label="VARDICT_STRICT", fillcolor="#f1e6ff"];
     norm_vardict_umi2 [label="NORM_VARDICT_UMI2\n+ .tbi", fillcolor="#f1e6ff"];
@@ -228,7 +230,15 @@ digraph HemaLab_HyperPETE_Nextflow {
   index_rg_strict -> vardict_strict -> norm_vardict_strict;
 
   index_rg_umi2 -> lofreq_umi2 -> norm_lofreq_umi2;
+  index_rg_umi2 -> clip_umi2 [style=dashed];
+  clip_umi2 -> vardict_umi2 [style=dashed];
+  clip_umi2 -> lofreq_umi2 [style=dashed];
+  references -> clip_umi2;
   index_rg_strict -> lofreq_strict -> norm_lofreq_strict;
+  index_rg_strict -> clip_strict [style=dashed];
+  clip_strict -> vardict_strict [style=dashed];
+  clip_strict -> lofreq_strict [style=dashed];
+  references -> clip_strict;
 
   call_regions -> manta_umi2;
   call_regions -> manta_strict;

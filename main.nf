@@ -32,6 +32,8 @@ include { FGBIO_COLLECT_DUPLEX_METRICS } from './modules/fgbio_collect_duplex_me
 include { FGBIO_CALL_DUPLEX_CONSENSUS } from './modules/fgbio_call_duplex_consensus'
 include { FGBIO_FILTER_CONSENSUS as FILTER_CONSENSUS_UMI2 } from './modules/fgbio_filter_consensus'
 include { FGBIO_FILTER_CONSENSUS as FILTER_CONSENSUS_STRICT } from './modules/fgbio_filter_consensus'
+include { FGBIO_ERROR_RATE as FGBIO_ERROR_RATE_UMI2 } from './modules/fgbio_error_rate'
+include { FGBIO_ERROR_RATE as FGBIO_ERROR_RATE_STRICT } from './modules/fgbio_error_rate'
 include { GATK_ADD_RG as ADD_RG_UMI2 } from './modules/gatk_add_rg'
 include { GATK_ADD_RG as ADD_RG_STRICT } from './modules/gatk_add_rg'
 include { GATK_MUTECT2 as MUTECT_UMI2 } from './modules/gatk_mutect2'
@@ -294,6 +296,26 @@ workflow {
   )
   INDEX_RG_UMI2(ADD_RG_UMI2.out.bam)
   INDEX_RG_STRICT(ADD_RG_STRICT.out.bam)
+
+  // fgbio QC of the final consensus BAMs: error rate per read position and
+  // substitution type, inside the panel and away from the germline
+  // resource's sites. The files go to MultiQC with the other fgbio metrics.
+  if (params.consensus == 'fgbio') {
+    FGBIO_ERROR_RATE_UMI2(
+      INDEX_RG_UMI2.out.indexed_bam.map { sample_id, bam, bai -> tuple(sample_id, bam, bai, 'umi2') },
+      ref_bundle_ch,
+      bed_ch,
+      germline_ch
+    )
+    FGBIO_ERROR_RATE_STRICT(
+      INDEX_RG_STRICT.out.indexed_bam.map { sample_id, bam, bai -> tuple(sample_id, bam, bai, 'strict') },
+      ref_bundle_ch,
+      bed_ch,
+      germline_ch
+    )
+    consensus_stats_umi2_ch = consensus_stats_umi2_ch.mix(FGBIO_ERROR_RATE_UMI2.out.stats)
+    consensus_stats_strict_ch = consensus_stats_strict_ch.mix(FGBIO_ERROR_RATE_STRICT.out.stats)
+  }
 
   MOSDEPTH_AFTER(
     INDEX_RG_UMI2.out.indexed_bam.map { sample_id, bam, bai ->

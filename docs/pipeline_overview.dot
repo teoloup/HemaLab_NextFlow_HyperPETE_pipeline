@@ -84,6 +84,7 @@ digraph HemaLab_HyperPETE_Nextflow {
     fgbio_align_consensus [label="FASTQ_CONSENSUS_FGBIO, BWA_CONSENSUS_FGBIO,\nZIPPER_CONSENSUS_FGBIO", fillcolor="#fff4d6"];
     fgbio_filter_umi2 [label="FILTER_CONSENSUS_UMI2\n2 or more reads", fillcolor="#fff4d6"];
     fgbio_filter_strict [label="FILTER_CONSENSUS_STRICT\nduplex only", fillcolor="#fff4d6"];
+    fgbio_error_rate [label="FGBIO_ERROR_RATE_UMI2,\nFGBIO_ERROR_RATE_STRICT\nerror rate by read position", fillcolor="#fff4d6"];
 
     sort_umi2 [label="SORT_UMI2", fillcolor="#e3f4e8"];
     sort_strict [label="SORT_STRICT", fillcolor="#e3f4e8"];
@@ -235,6 +236,9 @@ digraph HemaLab_HyperPETE_Nextflow {
   fgbio_align_consensus -> fgbio_filter_umi2 -> sort_umi2;
   fgbio_align_consensus -> fgbio_filter_strict -> sort_strict;
   fgbio_group -> multiqc [label="fgbio metrics", style=dashed];
+  index_rg_umi2 -> fgbio_error_rate [label="--consensus fgbio", style=dashed];
+  index_rg_strict -> fgbio_error_rate [style=dashed];
+  fgbio_error_rate -> multiqc [label="fgbio error rates", style=dashed];
 
   index_rg_umi2 -> mosdepth_after;
   index_rg_umi2 -> cnvkit_batch -> cnvkit_genemetrics -> cnvkit_scatter;

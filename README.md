@@ -45,7 +45,9 @@ All caller VCFs go through `bcftools norm -m -`, then `bin/merge_caller_vcfs.py`
 - `U2_*` and `ST_*` FORMAT fields hold the same means per UMI mode, plus a strand odds ratio (`SOR`).
 - `MT_U2_*`, `VD_U2_*`, `LF_U2_*` (and `_ST_` for strict) hold each caller's harmonised AD, VAF, DP, SB and SOR, all its native FORMAT and INFO fields, its FILTER and its QUAL.
 - `INFO/CALLERS`, `NCALLERS`, `NPASS` and their per-mode versions say who called the variant and who passed it. `INFO/MPOS` is the mean read position of Mutect2 MPOS and VarDict PMEAN.
+- `INFO/CALLER_FLAGS` lists every filter a caller applied, with caller and mode, for example `MT_U2:strand_bias|weak_evidence,VD_ST:p8` (MT Mutect2, VD VarDict, LF LoFreq; U2 umi2, ST strict). It is absent when every caller reported PASS.
 - `FILTER` is `PASS` when at least `--min_pass_callers` callers (default 2) report PASS in some UMI mode, unless a caller applied a filter in `--veto_filters`. The default veto list is Mutect2's `germline` and `panel_of_normals`, which VarDict and LoFreq cannot check; a vetoed record shows those filters, as the old merge did. Without enough passing callers, `FILTER` is `LowCallerSupport` followed by the filters the callers applied.
+- With `--require_umi2_call` (default true), PASS also needs at least one caller to report the variant in umi2 mode, with any FILTER. umi2 is the main evidence and strict only supports it: a variant that only strict mode reports gets `StrictOnly` and cannot pass. Strict mode keeps only duplex molecules, so its depth is low and a single molecule can already read as 1 to 2% VAF.
 
 **Manta** runs tumor-only in `--exome` mode on both UMI modes, restricted to the panel BED, and writes `<sample>_Manta[_strict]_tumorSV.vcf.gz`. Manta only scores events of 50 bp or longer; shorter candidates, which include many FLT3-ITDs, appear only in the `candidateSmallIndels` file.
 

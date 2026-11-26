@@ -18,6 +18,9 @@ process MERGE_CALLER_VCFS {
   script:
   def inputs = input_specs.collect { spec -> "--input ${spec}" }.join(' ')
   def veto = params.veto_filters ? "--veto-filters ${params.veto_filters}" : ''
+  // umi2 is the main evidence; strict only supports it. Variants that only
+  // strict mode reports get StrictOnly and cannot pass.
+  def required = params.require_umi2_call ? '--required-mode umi2' : ''
   """
   mkdir -p stout_sterr
   python ${merge_script} \\
@@ -25,6 +28,7 @@ process MERGE_CALLER_VCFS {
     ${inputs} \\
     --min-pass-callers ${params.min_pass_callers} \\
     ${veto} \\
+    ${required} \\
     --output ${output_vcf} \\
     > stout_sterr/${sample_id}_merge_caller_vcfs.out \\
     2> stout_sterr/${sample_id}_merge_caller_vcfs.err

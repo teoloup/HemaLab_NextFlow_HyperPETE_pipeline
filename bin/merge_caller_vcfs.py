@@ -15,11 +15,15 @@ What the merged record holds:
     harmonised AD, VAF, DP, SB and SOR, every native FORMAT field, every native
     INFO field, the caller's own FILTER and QUAL.
   * INFO CALLERS, NCALLERS, NPASS and the per-mode equivalents, plus MPOS,
-    the mean read position of the alt reads (Mutect2 MPOS, VarDict PMEAN).
+    the mean read position of the alt reads (Mutect2 MPOS, VarDict PMEAN),
+    and CALLER_FLAGS, every filter a caller applied, with caller and mode
+    (for example MT_U2:strand_bias|weak_evidence,VD_ST:p8).
   * FILTER is PASS when at least --min-pass-callers different callers report
-    PASS in at least one UMI mode and no caller applied a filter listed in
-    --veto-filters. A vetoed record shows the veto filters instead. Without
-    enough passing callers, FILTER is LowCallerSupport plus the filters the
+    PASS in at least one UMI mode, no caller applied a filter listed in
+    --veto-filters and, with --required-mode, some caller reported the variant
+    in that mode. Otherwise FILTER gives the reasons: the veto filters; a
+    filter such as StrictOnly when the variant was found only in other modes;
+    and, without enough passing callers, LowCallerSupport plus the filters the
     callers applied.
 
 Only the Python standard library is used, so the script runs in any image
@@ -327,6 +331,19 @@ def fmt_int(value):
 # Merge
 # --------------------------------------------------------------------------
 
+def normalise_mode(mode_name):
+    """Return the short code and the label of a UMI mode, e.g. ('U2', 'umi2')."""
+    mkey = mode_name.lower()
+    if mkey in KNOWN_MODES:
+        return KNOWN_MODES[mkey]
+    return re.sub(r"[^A-Za-z0-9]", "", mode_name).upper()[:2], mode_name
+
+
+def only_filter_name(modes, mode_labels):
+    """FILTER for a variant found only in the given modes, e.g. StrictOnly."""
+    return "".join(mode_labels[m][:1].upper() + mode_labels[m][1:] for m in modes) + "Only"
+
+
 class Source(object):
     def __init__(self, caller_name, mode_name, path):
         ckey = caller_name.lower()
@@ -334,11 +351,7 @@ class Source(object):
             self.caller, self.caller_label = KNOWN_CALLERS[ckey]
         else:
             self.caller, self.caller_label = re.sub(r"[^A-Za-z0-9]", "", caller_name).upper()[:2], caller_name
-        mkey = mode_name.lower()
-        if mkey in KNOWN_MODES:
-            self.mode, self.mode_label = KNOWN_MODES[mkey]
-        else:
-            self.mode, self.mode_label = re.sub(r"[^A-Za-z0-9]", "", mode_name).upper()[:2], mode_name
+        self.mode, self.mode_label = normalise_mode(mode_name)
         self.prefix = "%s_%s" % (self.caller, self.mode)
         self.path = path
         self.header = None
@@ -427,7 +440,7 @@ def contig_order(sources):
     return [], []
 
 
-def build(sources, sample, min_pass, defs, warn, veto=frozenset()):
+def build(sources, sample, min_pass, defs, warn, veto=frozenset(), required_mode=None):
     variants = OrderedDict()
     for source in sources:
         header, rows = read_vcf(source.path)
@@ -471,6 +484,10 @@ def build(sources, sample, min_pass, defs, warn, veto=frozenset()):
         info["NPASS"] = str(len(passing))
         for mode, mode_calls in by_mode.items():
             info["NPASS_" + mode_labels[mode].upper()] = str(sum(1 for c in mode_calls if c.passed))
+        flags = ["%s:%s" % (c.source.prefix, "|".join(f for f in c.filters if f != "PASS"))
+                 for c in calls if not c.passed]
+        if flags:
+            info["CALLER_FLAGS"] = ",".join(flags)
         info["CORE_MODE"] = mode_labels[core_mode]
         position = mean([read_position(c) for c in by_mode[core_mode]])
         if position is not None:
@@ -536,12 +553,19 @@ def build(sources, sample, min_pass, defs, warn, veto=frozenset()):
                 if flt in veto and flt not in vetoed:
                     vetoed.append(flt)
                     defs.add_filter(flt, "[%s] %s" % (call.source.caller_label, call.source.header.filter.get(flt, "Caller filter")))
-        if len(passing) >= min_pass and not vetoed:
+        # The required mode, umi2 in the pipeline, is the main evidence. A variant
+        # that only the other modes report cannot pass, whatever their votes.
+        only = []
+        if required_mode is not None and required_mode not in by_mode:
+            only = [only_filter_name(list(by_mode), mode_labels)]
+            defs.add_filter(only[0], "Reported only in %s mode; PASS needs a call in %s mode"
+                            % (" and ".join(mode_labels[m] for m in by_mode), mode_labels[required_mode]))
+        if len(passing) >= min_pass and not vetoed and not only:
             filters = ["PASS"]
         elif len(passing) >= min_pass:
-            filters = vetoed
+            filters = vetoed + only
         else:
-            filters = [LOW_SUPPORT_FILTER]
+            filters = [LOW_SUPPORT_FILTER] + only
             for call in calls:
                 for flt in call.filters:
                     if flt != "PASS" and flt not in filters:
@@ -566,17 +590,23 @@ def add_harmonised_definitions(defs, prefix, label):
     defs.add_format(prefix + "_SOR", "1", "Float", label + "Strand odds ratio (GATK formula) from the strand counts")
 
 
-def write_vcf(path, sample, sources, merged, defs, min_pass, command):
+def write_vcf(path, sample, sources, merged, defs, min_pass, command, required_label=None):
     contig_lines, contig_names = contig_order(sources)
     rank = {name: idx for idx, name in enumerate(contig_names)}
     merged.sort(key=lambda m: (rank.get(m[0][0], len(rank)), m[0][0], m[0][1], m[0][2], m[0][3]))
 
-    defs.add_filter("PASS", "At least %d callers report PASS in at least one UMI mode, and no veto filter applies" % min_pass)
+    pass_rule = "At least %d callers report PASS in at least one UMI mode, and no veto filter applies" % min_pass
+    if required_label:
+        pass_rule += ", and a caller reported the variant in %s mode" % required_label
+    defs.add_filter("PASS", pass_rule)
     defs.add_filter(LOW_SUPPORT_FILTER, "Fewer than %d callers report PASS in any UMI mode" % min_pass)
     fixed_info = [
         ("CALLERS", ".", "String", "Callers that reported the variant in any UMI mode"),
         ("NCALLERS", "1", "Integer", "Number of callers that reported the variant"),
         ("NPASS", "1", "Integer", "Number of callers with FILTER=PASS in at least one UMI mode"),
+        ("CALLER_FLAGS", ".", "String", "Filters applied by each caller and UMI mode that did not report PASS, "
+                                       "as CALLER_MODE:flag|flag (MT Mutect2, VD VarDict, LF LoFreq; "
+                                       "U2 umi2, ST strict)"),
         ("CORE_MODE", "1", "String", "UMI mode whose caller means fill GT:AD:AF:DP:SB"),
         ("MPOS", "1", "Float", "Mean over callers in CORE_MODE of the alt reads' distance from the read end "
                                "(Mutect2 MPOS, a median, and VarDict PMEAN, a mean)"),
@@ -652,6 +682,10 @@ def parse_args(argv):
     parser.add_argument("--veto-filters", default="",
                         help="Comma-separated caller filters that block FILTER=PASS even when enough "
                              "callers pass, for example germline,panel_of_normals [none]")
+    parser.add_argument("--required-mode", default=None, metavar="MODE",
+                        help="UMI mode in which some caller must report the variant for FILTER=PASS, "
+                             "for example umi2. Variants found only in other modes get a filter "
+                             "such as StrictOnly [none]")
     return parser.parse_args(argv)
 
 
@@ -670,9 +704,15 @@ def main(argv=None):
     warnings = []
     defs = Definitions()
     veto = frozenset(f.strip() for f in args.veto_filters.split(",") if f.strip())
-    merged, _ = build(sources, args.sample, args.min_pass_callers, defs, warnings.append, veto)
+    required, required_label = None, None
+    if args.required_mode:
+        required, required_label = normalise_mode(args.required_mode)
+        if required not in [s.mode for s in sources]:
+            sys.exit("--required-mode %s is not one of the input modes: %s"
+                     % (args.required_mode, ", ".join(sorted(set(s.mode_label for s in sources)))))
+    merged, _ = build(sources, args.sample, args.min_pass_callers, defs, warnings.append, veto, required)
     command = " ".join(["merge_caller_vcfs.py"] + [a.replace("\t", " ") for a in (argv or sys.argv[1:])])
-    write_vcf(args.output, args.sample, sources, merged, defs, args.min_pass_callers, command)
+    write_vcf(args.output, args.sample, sources, merged, defs, args.min_pass_callers, command, required_label)
 
     for message in warnings:
         sys.stderr.write("WARNING: %s\n" % message)
@@ -681,6 +721,8 @@ def main(argv=None):
         counts[info["CALLERS"]] = counts.get(info["CALLERS"], 0) + 1
     print("Merged %d variants from %d inputs into %s" % (len(merged), len(sources), args.output))
     print("PASS (>= %d callers): %d" % (args.min_pass_callers, sum(1 for m in merged if m[2] == ["PASS"])))
+    if required:
+        print("Not reported in %s mode: %d" % (required_label, sum(1 for m in merged if any(f.endswith("Only") for f in m[2]))))
     for callers, count in sorted(counts.items(), key=lambda kv: -kv[1]):
         print("  %-30s %d" % (callers, count))
 

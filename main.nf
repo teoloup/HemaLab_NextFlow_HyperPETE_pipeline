@@ -656,6 +656,7 @@ def helpMessage() {
   Variant calling:
     --min_pass_callers     Callers that must report PASS for the merged FILTER=PASS (default: 2)
     --veto_filters         Caller filters that block PASS anyway (default: germline,panel_of_normals)
+    --require_umi2_call    PASS also needs a call in umi2 mode; strict-only calls get StrictOnly (default: true)
     --lofreq_dbsnp         dbSNP VCF for LoFreq source quality (optional, needs .tbi)
     --sv_artifact_threshold  Batch fraction that marks a recurrent Manta SV (default: 0.5)
     --sv_artifact_window     Extra bp allowed between matching SV breakpoints (default: 10)

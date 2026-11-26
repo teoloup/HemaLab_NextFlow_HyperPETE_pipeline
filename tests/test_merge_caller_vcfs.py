@@ -254,6 +254,71 @@ class MergeTest(unittest.TestCase):
                 self.assertIn(flt, header.filter, "FILTER %s not declared" % flt)
         self.assertEqual([r["cols"][0] for r in recs], ["chr1", "chr2"])
 
+    def test_caller_flags_list_every_flag_with_caller_and_mode(self):
+        mt_flagged = list(MT_ROW)
+        mt_flagged[6] = "strand_bias;weak_evidence"
+        vd_strict = list(VD_ROW)
+        vd_strict[6] = "p8"
+        lf_same_site = ["chr1", "100", ".", "C", "A", "60", "PASS", "DP=100;AF=0.2;SB=0;DP4=40,40,10,10"]
+        _, _, recs = self.run_merge([
+            "Mutect:umi2:" + self.write("mt.vcf", mutect(mt_flagged)),
+            "VarDict:umi2:" + self.write("vd.vcf", vardict(VD_ROW)),
+            "LoFreq:umi2:" + self.write("lf.vcf", lofreq(lf_same_site)),
+            "VarDict:strict:" + self.write("vd_st.vcf", vardict(vd_strict)),
+        ])
+        rec = recs[0]
+        self.assertEqual(rec["cols"][6], "PASS")      # the vote is unchanged: VarDict and LoFreq pass
+        self.assertEqual(rec["info"]["CALLER_FLAGS"], "MT_U2:strand_bias|weak_evidence,VD_ST:p8")
+        _, _, clean = self.run_merge([
+            "Mutect:umi2:" + self.write("mt2.vcf", mutect(MT_ROW)),
+            "VarDict:umi2:" + self.write("vd2.vcf", vardict(VD_ROW)),
+        ])
+        self.assertNotIn("CALLER_FLAGS", clean[0]["info"])
+
+    def test_required_mode_keeps_strict_only_calls_from_pass(self):
+        vd_strict = list(VD_ROW)
+        vd_strict[0], vd_strict[1], vd_strict[3], vd_strict[4] = "chr2", "500", "G", "T"
+        inputs = [
+            "Mutect:umi2:" + self.write("mt.vcf", mutect(MT_ROW)),
+            "VarDict:strict:" + self.write("vd_st.vcf", vardict(vd_strict)),
+            "LoFreq:strict:" + self.write("lf_st.vcf", lofreq(LF_ROW)),
+        ]
+        _, _, plain = self.run_merge(inputs)
+        self.assertEqual([r["cols"][6] for r in plain], ["LowCallerSupport", "PASS"])
+        header, _, required = self.run_merge(inputs, ["--required-mode", "umi2"])
+        self.assertEqual([r["cols"][6] for r in required], ["LowCallerSupport", "StrictOnly"])
+        self.assertIn("StrictOnly", header.filter)
+        self.assertIn("umi2", header.filter["StrictOnly"])
+        self.assertIn("umi2 mode", header.filter["PASS"])
+
+    def test_required_mode_accepts_a_filtered_call_in_that_mode(self):
+        mt_umi2 = list(MT_ROW)
+        mt_umi2[0], mt_umi2[1], mt_umi2[3], mt_umi2[4] = "chr2", "500", "G", "T"
+        mt_umi2[6] = "strand_bias"
+        vd_strict = list(VD_ROW)
+        vd_strict[0], vd_strict[1], vd_strict[3], vd_strict[4] = "chr2", "500", "G", "T"
+        _, _, recs = self.run_merge([
+            "Mutect:umi2:" + self.write("mt.vcf", mutect(mt_umi2)),
+            "VarDict:strict:" + self.write("vd_st.vcf", vardict(vd_strict)),
+            "LoFreq:strict:" + self.write("lf_st.vcf", lofreq(LF_ROW)),
+        ], ["--required-mode", "umi2"])
+        self.assertEqual(recs[0]["cols"][6], "PASS")   # strict evidence supports the flagged umi2 call
+        self.assertEqual(recs[0]["info"]["CALLER_FLAGS"], "MT_U2:strand_bias")
+
+    def test_required_mode_low_support_lists_both_reasons(self):
+        lf_failed = list(LF_ROW)
+        lf_failed[6] = "min_dp_10"
+        _, _, recs = self.run_merge([
+            "Mutect:umi2:" + self.write("mt.vcf", mutect(MT_ROW)),
+            "LoFreq:strict:" + self.write("lf_st.vcf", lofreq(lf_failed)),
+        ], ["--required-mode", "umi2"])
+        self.assertEqual(recs[1]["cols"][6], "LowCallerSupport;StrictOnly;min_dp_10")
+
+    def test_required_mode_must_be_an_input_mode(self):
+        with self.assertRaises(SystemExit):
+            self.run_merge(["LoFreq:strict:" + self.write("lf.vcf", lofreq(LF_ROW))],
+                           ["--required-mode", "umi2"])
+
     def test_strand_odds_ratio_matches_gatk_formula(self):
         # Balanced strands give a small SOR; one-sided alt reads give a large one.
         self.assertLess(mcv.strand_odds_ratio([50, 50, 10, 10]), 0.8)

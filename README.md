@@ -157,8 +157,19 @@ The pipeline uses `errorStrategy = 'terminate'`, so a failed sample stops the wo
 
 ## Pipeline Graph
 
-The raw Nextflow DAG is very detailed, so this repository includes a simplified
-Graphviz overview with only the main biological and reporting stages.
+![Pipeline metro map](docs/pipeline_metro.svg)
+
+The metro map shows the two consensus routes: gencore (the default, red) and
+fgbio (`--consensus fgbio`, yellow) share the preprocessing and every step after
+the final BAMs. Its source is `docs/pipeline_metro.drawio`; edit it in draw.io
+(desktop, web or the VS Code extension) and export it again:
+
+```bash
+drawio -x -f svg --svg-theme light -o docs/pipeline_metro.svg docs/pipeline_metro.drawio
+```
+
+The raw Nextflow DAG is very detailed, so this repository also includes a
+Graphviz overview with the main processes.
 
 ![Pipeline overview](docs/pipeline_overview.svg)
 

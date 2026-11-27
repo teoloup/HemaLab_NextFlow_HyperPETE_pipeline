@@ -697,7 +697,7 @@ def helpMessage() {
 
   Variant calling:
     --min_pass_callers     Callers that must report PASS for the merged FILTER=PASS (default: 2)
-    --veto_filters         Caller filters that block PASS anyway (default: germline,panel_of_normals)
+    --veto_filters         Caller filters that block PASS anyway (default: panel_of_normals)
     --require_umi2_call    PASS also needs a call in umi2 mode; strict-only calls get StrictOnly (default: true)
     --clip_overlaps        Clip overlapping mates for VarDict and LoFreq, so a molecule counts once (default: true)
     --lofreq_source_quality  LoFreq source quality, with known sites from the germline resource (default: true)

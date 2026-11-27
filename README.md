@@ -43,7 +43,7 @@ Both tools start from the same fastp-trimmed alignment. fastp cuts the 3-base UM
 
 The fgbio path runs these steps:
 
-1. `samtools fixmate` adds the mate's mapping quality (`MQ`), which `GroupReadsByUmi` needs and bwa does not write, and `samtools addreplacerg` gives the reads a read group with the sample name, which the consensus reads inherit. Both run on bwa's output, where the reads of a pair are still next to each other.
+1. `samtools fixmate` adds the mate's mapping quality (`MQ`), which `GroupReadsByUmi` needs and bwa does not write. It runs on bwa's output, where the reads of a pair are still next to each other. The read group with the sample name comes from bwa (`-R`), and the consensus reads inherit it.
 2. `CopyUmiFromReadName --umi-delimiter _` copies the UMI pair from the read name into `RX` (`AAT_GTC` becomes `AAT-GTC`).
 3. `CorrectUmis` keeps a read pair only when both 3-base UMIs are on the kit list, `assets/hyperpete_umis.txt` (the 16 UMIs of the KAPA HyperPETE guide). The 16 UMIs differ in at least 2 positions, so a UMI with one sequencing error is equally close to several kit UMIs; CorrectUmis drops such pairs instead of guessing.
 4. `GroupReadsByUmi --strategy Paired` groups both strands of each molecule. It drops secondary and supplementary records, so the `bwa mem -M` of the shared alignment does not matter here.

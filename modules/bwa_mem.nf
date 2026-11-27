@@ -21,11 +21,16 @@ process BWA_MEM {
   // threads. 160 Mbp is the batch of the 16 threads the high_cpu label gets
   // on the HPC, so HPC alignments stay as they were and other machines, such
   // as the local profile with 8 threads, now give the same alignment.
+  // -R gives every read a read group with the sample name (SM), which GATK
+  // needs; fgbio's consensus reads take over its SM and LB. LB, PL and PU are
+  // the values of the GATK read-group step.
+  def read_group = "@RG\\tID:1\\tSM:${sample_id}\\tLB:01\\tPL:Illumina_MiSeq\\tPU:AAAAAA"
   """
   mkdir -p stout_sterr
   bwa mem \\
     -M \\
     -K 160000000 \\
+    -R '${read_group}' \\
     -t ${task.cpus} \\
     ${ref_name} \\
     ${r1} \\

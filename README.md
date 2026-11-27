@@ -41,7 +41,7 @@ fastp trims the reads and `--aligner` picks the aligner:
 
 Both align the raw reads with `-M`, `-K 160000000` (batches of a fixed 160 Mbp, so the result does not depend on the thread count) and `-R` with the sample's read group, and both write `<sample>_001_view.bam`. With `--consensus fgbio`, the same aligner also aligns the consensus reads.
 
-On a test sample, bwa-mem3 0.18.0 wrote the same records as bwa 0.7.17, with two tags added: `MQ` (the mate's mapping quality) and bwa-mem3's own `HN`. The calls of both consensus routes were the same, and the alignment took about half the time. The pipeline keeps bwa-mem3's default output; `--compat=bwa-mem2` would drop the two tags and give bwa's records byte for byte.
+On a test sample, bwa-mem3 0.18.0 wrote the same records as bwa 0.7.17, with two tags added: `MQ` (the mate's mapping quality) and bwa-mem3's own `HN`. The calls of both consensus routes were the same, and the alignment took about half the time. The pipeline keeps bwa-mem3's default output; because it carries `MQ`, the fgbio route needs no samtools fixmate with bwa-mem3. `--compat=bwa-mem2` would drop the two tags and give bwa's records byte for byte.
 
 bwa-mem3 has its own index: `<prefix>.bwt.2bit.64` with `.amb`, `.ann` and `.pac`. For the same FASTA the last three are byte-identical to bwa's, so the two indexes can share a folder: next to a bwa index, `bwa-mem3 index <ref_file>` only adds `<ref_file>.bwt.2bit.64` (10 GB for hg38). `--bwamem3_index` gives another prefix (default: `--ref_file`). With bwa-mem3 the bwa index files are not needed. For hg38, bwa-mem3 holds about 10 GB of index in memory (about 14.5 GB with 16 threads) and needs a CPU with AVX2.
 
@@ -56,7 +56,7 @@ Both tools start from the same fastp-trimmed alignment. fastp cuts the 3-base UM
 
 The fgbio path runs these steps:
 
-1. `samtools fixmate` adds the mate's mapping quality (`MQ`), which `GroupReadsByUmi` needs and bwa does not write (bwa-mem3 does; fixmate runs with both). It runs on the aligner's output, where the reads of a pair are still next to each other. The read group with the sample name comes from the aligner (`-R`), and the consensus reads inherit it.
+1. With bwa, `samtools fixmate` adds the mate's mapping quality (`MQ`), which `GroupReadsByUmi` needs and bwa does not write. It runs on bwa's output, where the reads of a pair are still next to each other. bwa-mem3 writes `MQ` itself, so with `--aligner bwa-mem3` this step does not run. The read group with the sample name comes from the aligner (`-R`), and the consensus reads inherit it.
 2. `CopyUmiFromReadName --umi-delimiter _` copies the UMI pair from the read name into `RX` (`AAT_GTC` becomes `AAT-GTC`).
 3. `CorrectUmis` keeps a read pair only when both 3-base UMIs are on the kit list, `assets/hyperpete_umis.txt` (the 16 UMIs of the KAPA HyperPETE guide). The 16 UMIs differ in at least 2 positions, so a UMI with one sequencing error is equally close to several kit UMIs; CorrectUmis drops such pairs instead of guessing.
 4. `GroupReadsByUmi --strategy Paired` groups both strands of each molecule. It drops secondary and supplementary records, so the `bwa mem -M` of the shared alignment does not matter here.

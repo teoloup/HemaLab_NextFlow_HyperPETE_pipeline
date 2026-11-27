@@ -1,5 +1,6 @@
-// fgbio starts from the same fastp-trimmed alignment as gencore, after samtools
-// fixmate has added the mate tags (SAMTOOLS_FIXMATE). fastp wrote
+// fgbio starts from the same fastp-trimmed alignment as gencore, with the
+// mate's mapping quality (MQ) from bwa-mem3, or from samtools fixmate after
+// bwa (SAMTOOLS_FIXMATE). fastp wrote
 // the two UMIs at the end of each read name, R1's first (...:AAT_GTC), so
 // fgbio CopyUmiFromReadName copies them into the RX tag (AAT-GTC). fgbio
 // CorrectUmis then keeps a template only when both UMIs are on the kit list.

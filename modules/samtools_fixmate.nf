@@ -1,4 +1,5 @@
-// Prepares bwa's alignment for fgbio (only used with --consensus fgbio):
+// Prepares bwa's alignment for fgbio (only used with --consensus fgbio and
+// --aligner bwa; bwa-mem3 writes MQ itself):
 // samtools fixmate adds the mate's mapping quality (MQ) and CIGAR (MC).
 // fgbio GroupReadsByUmi needs MQ on every paired read, and bwa does not write
 // it. fixmate needs the reads grouped by name, as bwa writes them, so it runs

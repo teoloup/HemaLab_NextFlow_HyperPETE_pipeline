@@ -193,16 +193,22 @@ workflow {
   // alignment, where fastp wrote the UMI pair at the end of each read name.
   // gencore reads it from there; fgbio copies it into RX and checks it
   // against the 16 kit UMIs. GroupReadsByUmi needs the mate's mapping quality
-  // (MQ), which bwa does not write, so samtools fixmate adds it first, on
-  // bwa's output where the reads are still grouped by name. GroupReadsByUmi
-  // drops secondary and supplementary records, so the bwa -M does not matter.
+  // (MQ). bwa does not write it, so with bwa samtools fixmate adds it first,
+  // on bwa's output where the reads are still grouped by name; bwa-mem3
+  // writes it itself, so fixmate does not run. GroupReadsByUmi drops
+  // secondary and supplementary records, so the -M of the alignment does not
+  // matter.
   def consensus_umi2_ch = channel.empty()
   def consensus_strict_ch = channel.empty()
   def consensus_stats_umi2_ch = channel.empty()
   def consensus_stats_strict_ch = channel.empty()
   if (params.consensus == 'fgbio') {
-    SAMTOOLS_FIXMATE(aligned_bam_ch)
-    FGBIO_COPY_UMI(SAMTOOLS_FIXMATE.out.bam, fgbio_umi_file_ch)
+    def umi_input_ch = aligned_bam_ch
+    if (params.aligner == 'bwa') {
+      SAMTOOLS_FIXMATE(aligned_bam_ch)
+      umi_input_ch = SAMTOOLS_FIXMATE.out.bam
+    }
+    FGBIO_COPY_UMI(umi_input_ch, fgbio_umi_file_ch)
     FGBIO_GROUP_READS_BY_UMI(FGBIO_COPY_UMI.out.bam)
     FGBIO_COLLECT_DUPLEX_METRICS(FGBIO_GROUP_READS_BY_UMI.out.bam)
     FGBIO_CALL_DUPLEX_CONSENSUS(FGBIO_GROUP_READS_BY_UMI.out.bam)

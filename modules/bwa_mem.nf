@@ -15,10 +15,17 @@ process BWA_MEM {
 
   script:
   def ref_name = file(params.ref_file).getName()
+  // -K: bwa reads the input in batches of a fixed 160 Mbp whatever the thread
+  // count. It estimates the insert size per batch, and without -K a batch is
+  // 10 Mbp per thread, so the alignment changed slightly with the number of
+  // threads. 160 Mbp is the batch of the 16 threads the high_cpu label gets
+  // on the HPC, so HPC alignments stay as they were and other machines, such
+  // as the local profile with 8 threads, now give the same alignment.
   """
   mkdir -p stout_sterr
   bwa mem \\
     -M \\
+    -K 160000000 \\
     -t ${task.cpus} \\
     ${ref_name} \\
     ${r1} \\

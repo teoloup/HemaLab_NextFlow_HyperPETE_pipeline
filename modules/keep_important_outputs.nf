@@ -59,6 +59,7 @@ EOF
       ! -name 'stout_sterr' \\
       ! -name '*_umi2_and_strict_merged_sorted_artifacts_marked_Annovar.hg38_multianno.csv' \\
       ! -name '*_umi2_and_strict_merged_sorted.vcf.gz' \\
+      ! -name '*_umi2_and_strict_merged_sorted.vcf.gz.tbi' \\
       ! -name '*_006_filtered_norm.vcf.gz' \\
       ! -name '*_006_filtered_norm.vcf.gz.tbi' \\
       ! -name '*_006_filtered_strict_norm.vcf.gz' \\

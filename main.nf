@@ -6,6 +6,7 @@ include { FASTP } from './modules/fastp'
 include { FASTQC as FASTQC_RAW } from './modules/fastqc'
 include { FASTQC as FASTQC_TRIMMED } from './modules/fastqc'
 include { BWA_MEM } from './modules/bwa_mem'
+include { BWAMEM3_MEM } from './modules/bwamem3_mem'
 include { SAMTOOLS_SORT as SORT_PRE_UMI } from './modules/samtools_sort'
 include { SAMTOOLS_SORT as SORT_UMI2 } from './modules/samtools_sort'
 include { SAMTOOLS_SORT as SORT_STRICT } from './modules/samtools_sort'
@@ -21,6 +22,7 @@ include { SAMTOOLS_FIXMATE } from './modules/samtools_fixmate'
 include { FGBIO_COPY_UMI } from './modules/fgbio_copy_umi'
 include { SAMTOOLS_FASTQ as FASTQ_CONSENSUS_FGBIO } from './modules/samtools_fastq'
 include { BWA_MEM_INTERLEAVED as BWA_CONSENSUS_FGBIO } from './modules/bwa_mem_interleaved'
+include { BWAMEM3_MEM_INTERLEAVED as BWAMEM3_CONSENSUS_FGBIO } from './modules/bwamem3_mem_interleaved'
 include { FGBIO_ZIPPER_BAMS as ZIPPER_CONSENSUS_FGBIO } from './modules/fgbio_zipper_bams'
 include { FGBIO_GROUP_READS_BY_UMI } from './modules/fgbio_group_reads_by_umi'
 include { FGBIO_COLLECT_DUPLEX_METRICS } from './modules/fgbio_collect_duplex_metrics'
@@ -86,6 +88,8 @@ workflow {
   validate_params()
 
   ref_bundle_ch = Channel.value(reference_bundle())
+  // bwa-mem3 gets only its own index files; bwa gets the reference bundle.
+  def bwamem3_index_ch = params.aligner == 'bwa-mem3' ? channel.value(bwamem3_index_bundle()) : channel.empty()
   bed_ch = Channel.value(file(params.bed_file))
   pon_umi2_ch = Channel.value(indexed_vcf_bundle(params.pon_umi2, 'pon_umi2'))
   pon_umi4_ch = Channel.value(indexed_vcf_bundle(params.pon_umi4, 'pon_umi4'))
@@ -105,6 +109,7 @@ workflow {
     fastp        : 'fastp --version',
     fastqc       : 'fastqc --version',
     bwa          : "bwa 2>&1 | grep -i '^Version'; samtools --version | head -n 1",
+    bwamem3      : 'bwa-mem3 version 2>&1 | head -n 1',
     samtools     : 'samtools --version',
     mosdepth     : 'mosdepth --version',
     gencore      : 'gencore --version 2>&1',
@@ -130,6 +135,7 @@ workflow {
   if (params.skip_manta) { skipped_tools << 'manta' }
   if (params.consensus == 'fgbio') { skipped_tools << 'gencore' }
   if (params.consensus != 'fgbio' && !params.clip_overlaps) { skipped_tools << 'fgbio' }
+  skipped_tools << (params.aligner == 'bwa-mem3' ? 'bwa' : 'bwamem3')
 
   version_probe_ch = Channel.fromList(
     version_commands
@@ -156,10 +162,19 @@ workflow {
       tuple(sample_id, r1, r2, 'trimmed')
     }
   )
-  BWA_MEM(FASTP.out.reads, ref_bundle_ch)
+  // Alignment: bwa mem piped into samtools view (default), or bwa-mem3, which
+  // writes the BAM itself. Both write <sample>_001_view.bam.
+  def aligned_bam_ch = channel.empty()
+  if (params.aligner == 'bwa-mem3') {
+    BWAMEM3_MEM(FASTP.out.reads, bwamem3_index_ch)
+    aligned_bam_ch = BWAMEM3_MEM.out.bam
+  } else {
+    BWA_MEM(FASTP.out.reads, ref_bundle_ch)
+    aligned_bam_ch = BWA_MEM.out.bam
+  }
 
   SORT_PRE_UMI(
-    BWA_MEM.out.bam.map { sample_id, bam ->
+    aligned_bam_ch.map { sample_id, bam ->
       tuple(sample_id, bam, "${sample_id}_002_st_sort.bam")
     }
   )
@@ -186,7 +201,7 @@ workflow {
   def consensus_stats_umi2_ch = channel.empty()
   def consensus_stats_strict_ch = channel.empty()
   if (params.consensus == 'fgbio') {
-    SAMTOOLS_FIXMATE(BWA_MEM.out.bam)
+    SAMTOOLS_FIXMATE(aligned_bam_ch)
     FGBIO_COPY_UMI(SAMTOOLS_FIXMATE.out.bam, fgbio_umi_file_ch)
     FGBIO_GROUP_READS_BY_UMI(FGBIO_COPY_UMI.out.bam)
     FGBIO_COLLECT_DUPLEX_METRICS(FGBIO_GROUP_READS_BY_UMI.out.bam)
@@ -196,14 +211,27 @@ workflow {
         tuple(sample_id, ubam, 'consensus', "${sample_id}_fgbio_consensus.fastq.gz")
       }
     )
-    BWA_CONSENSUS_FGBIO(
-      FASTQ_CONSENSUS_FGBIO.out.fastq.map { sample_id, fastq, mode ->
-        tuple(sample_id, fastq, mode, "${sample_id}_fgbio_consensus.sam")
-      },
-      ref_bundle_ch
-    )
+    // The consensus reads are aligned with the same aligner as the raw reads.
+    def consensus_aligned_ch = channel.empty()
+    if (params.aligner == 'bwa-mem3') {
+      BWAMEM3_CONSENSUS_FGBIO(
+        FASTQ_CONSENSUS_FGBIO.out.fastq.map { sample_id, fastq, mode ->
+          tuple(sample_id, fastq, mode, "${sample_id}_fgbio_consensus.bam")
+        },
+        bwamem3_index_ch
+      )
+      consensus_aligned_ch = BWAMEM3_CONSENSUS_FGBIO.out.bam
+    } else {
+      BWA_CONSENSUS_FGBIO(
+        FASTQ_CONSENSUS_FGBIO.out.fastq.map { sample_id, fastq, mode ->
+          tuple(sample_id, fastq, mode, "${sample_id}_fgbio_consensus.sam")
+        },
+        ref_bundle_ch
+      )
+      consensus_aligned_ch = BWA_CONSENSUS_FGBIO.out.sam
+    }
     ZIPPER_CONSENSUS_FGBIO(
-      BWA_CONSENSUS_FGBIO.out.sam
+      consensus_aligned_ch
         .join(FGBIO_CALL_DUPLEX_CONSENSUS.out.bam)
         .map { sample_id, sam, mode, ubam ->
           tuple(sample_id, sam, ubam, mode, "${sample_id}_fgbio_consensus_mapped.bam")
@@ -785,7 +813,7 @@ def helpMessage() {
     nextflow run main.nf --help        show this message
 
   Flow:
-    fastp -> bwa mem (piped into samtools view) -> UMI consensus, two BAMs
+    fastp -> bwa mem | samtools view (or bwa-mem3) -> UMI consensus, two BAMs
     per sample (umi2: molecules with 2 or more reads; strict: duplex only)
     -> Mutect2, VarDict, LoFreq and Manta on both -> one merged VCF
     -> annotation, artifact marking, CNVkit, MultiQC.
@@ -795,12 +823,17 @@ def helpMessage() {
   Required arguments:
     --fastq_dir            Directory with paired FASTQ files (*_R1/_R2*.fastq.gz)
     --bed_file             Target regions BED file
-    --ref_file             Reference FASTA (expects .amb .ann .bwt .pac .sa .fai and a .dict alongside it)
+    --ref_file             Reference FASTA (expects .fai, a .dict and, for bwa, .amb .ann .bwt .pac .sa alongside it)
     --pon_umi2             Panel of Normals VCF for umi2 mode (needs matching .tbi or .idx)
     --pon_umi4             Panel of Normals VCF for strict (UMI4) mode (needs matching .tbi or .idx)
     --germline_resource    Germline resource VCF, e.g. gnomAD (needs matching .tbi or .idx)
     --annovar_dbs_dir      ANNOVAR humandb directory (not needed with --skip_annotation)
     --cnvkit_reference     CNVkit reference .cnn file (not needed with --skip_cnvkit)
+
+  Alignment:
+    --aligner              bwa (default) or bwa-mem3 (writes the BAM itself, needs its own index)
+    --bwamem3_index        Prefix of the bwa-mem3 index: <prefix>.bwt.2bit.64 .amb .ann .pac
+                           (default: --ref_file, so the files sit next to the FASTA)
 
   UMI consensus:
     --consensus            gencore (default) or fgbio
@@ -907,9 +940,19 @@ def validate_params() {
     }
   }
 
+  if (!(params.aligner in ['bwa', 'bwa-mem3'])) {
+    error "--aligner must be bwa or bwa-mem3, not: ${params.aligner}"
+  }
   reference_bundle_paths().each { path ->
     if (!file(path).exists()) {
       error "Required reference bundle file does not exist: ${path}"
+    }
+  }
+  if (params.aligner == 'bwa-mem3') {
+    bwamem3_index_paths().each { path ->
+      if (!file(path).exists()) {
+        error "bwa-mem3 index file does not exist: ${path} (bwa-mem3 index <ref_file> builds it)"
+      }
     }
   }
 
@@ -1008,14 +1051,16 @@ def reference_bundle_paths() {
   def ref = params.ref_file.toString()
   def dict = params.ref_dict ?: ref.replaceFirst(/\.(fa|fasta)$/, '.dict')
 
-  return [
-    ref,
-    "${ref}.amb",
-    "${ref}.ann",
-    "${ref}.bwt",
-    "${ref}.pac",
-    "${ref}.sa",
-    "${ref}.fai",
-    dict
-  ]
+  // The bwa index is only needed with bwa; bwa-mem3 has its own (below).
+  def bwa_index = params.aligner == 'bwa-mem3' ? [] : ["${ref}.amb", "${ref}.ann", "${ref}.bwt", "${ref}.pac", "${ref}.sa"]
+  return [ref] + bwa_index + ["${ref}.fai", dict]
+}
+// bwa-mem3 index: <prefix>.bwt.2bit.64 with .amb, .ann and .pac, which are the
+// same files as bwa's for the same FASTA. The prefix defaults to --ref_file.
+def bwamem3_index_bundle() {
+  bwamem3_index_paths().collect { file(it) }
+}
+def bwamem3_index_paths() {
+  def prefix = (params.bwamem3_index ?: params.ref_file).toString()
+  return ["${prefix}.bwt.2bit.64", "${prefix}.amb", "${prefix}.ann", "${prefix}.pac"]
 }

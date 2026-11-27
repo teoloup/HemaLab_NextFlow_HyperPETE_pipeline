@@ -57,8 +57,7 @@ digraph HemaLab_HyperPETE_Nextflow {
     fastqc_raw [label="FASTQC_RAW\npre-trim read QC", fillcolor="#dff0ff"];
     fastp [label="FASTP\ntrim/filter reads", fillcolor="#dff0ff"];
     fastqc_trimmed [label="FASTQC_TRIMMED\npost-trim read QC", fillcolor="#dff0ff"];
-    bwa [label="BWA_MEM\nalign to reference,\nread group", fillcolor="#dff0ff"];
-    samtools_view [label="SAMTOOLS_VIEW\nSAM -> BAM", fillcolor="#dff0ff"];
+    bwa [label="BWA_MEM\nalign to reference, read group,\npiped into samtools view", fillcolor="#dff0ff"];
     sort_pre_umi [label="SORT_PRE_UMI\ncoordinate sort", fillcolor="#dff0ff"];
     index_pre_umi [label="INDEX_PRE_UMI\nBAM index", fillcolor="#dff0ff"];
     flagstat [label="SAMTOOLS_FLAGSTAT\nalignment QC", fillcolor="#f7fbff"];
@@ -213,7 +212,7 @@ digraph HemaLab_HyperPETE_Nextflow {
   references -> cnvkit_batch;
 
   fastp -> fastqc_trimmed;
-  fastp -> bwa -> samtools_view -> sort_pre_umi -> index_pre_umi;
+  fastp -> bwa -> sort_pre_umi -> index_pre_umi;
   index_pre_umi -> flagstat;
   index_pre_umi -> mosdepth_before;
 
@@ -223,7 +222,7 @@ digraph HemaLab_HyperPETE_Nextflow {
   gencore_umi2 -> sort_umi2 -> index_umi2;
   gencore_strict -> sort_strict -> index_strict;
 
-  samtools_view -> fgbio_copy_umi [label="--consensus fgbio", style=dashed];
+  bwa -> fgbio_copy_umi [label="--consensus fgbio", style=dashed];
   references -> fgbio_align_consensus;
   fgbio_copy_umi -> fgbio_group -> fgbio_consensus -> fgbio_align_consensus;
   fgbio_group -> fgbio_duplex_metrics;

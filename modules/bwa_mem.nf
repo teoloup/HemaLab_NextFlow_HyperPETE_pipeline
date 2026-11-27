@@ -10,7 +10,7 @@ process BWA_MEM {
   path ref_files
 
   output:
-  tuple val(sample_id), path("${sample_id}.sam"), emit: sam
+  tuple val(sample_id), path("${sample_id}_001_view.bam"), emit: bam
   path "stout_sterr/*", emit: logs
 
   script:
@@ -26,7 +26,10 @@ process BWA_MEM {
   // and LB, so the BAMs need no later read-group step. LB, PL and PU are the
   // values the GATK read-group step wrote before.
   def read_group = "@RG\\tID:1\\tSM:${sample_id}\\tLB:01\\tPL:Illumina_MiSeq\\tPU:AAAAAA"
+  // bwa's SAM goes straight into samtools view from the same image, so no SAM
+  // file is written. samtools gets 2 threads of its own for the compression.
   """
+  set -o pipefail
   mkdir -p stout_sterr
   bwa mem \\
     -M \\
@@ -36,8 +39,10 @@ process BWA_MEM {
     ${ref_name} \\
     ${r1} \\
     ${r2} \\
-    > ${sample_id}.sam \\
-    2> stout_sterr/${sample_id}_bwa_mem.err
+    2> stout_sterr/${sample_id}_bwa_mem.err \\
+    | samtools view -b -@ 2 -o ${sample_id}_001_view.bam - \\
+    > stout_sterr/${sample_id}_samtools_view.out \\
+    2> stout_sterr/${sample_id}_samtools_view.err
   touch stout_sterr/${sample_id}_bwa_mem.out
   """
 }

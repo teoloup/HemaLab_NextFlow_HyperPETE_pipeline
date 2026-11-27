@@ -6,7 +6,6 @@ include { FASTP } from './modules/fastp'
 include { FASTQC as FASTQC_RAW } from './modules/fastqc'
 include { FASTQC as FASTQC_TRIMMED } from './modules/fastqc'
 include { BWA_MEM } from './modules/bwa_mem'
-include { SAMTOOLS_VIEW } from './modules/samtools_view'
 include { SAMTOOLS_SORT as SORT_PRE_UMI } from './modules/samtools_sort'
 include { SAMTOOLS_SORT as SORT_UMI2 } from './modules/samtools_sort'
 include { SAMTOOLS_SORT as SORT_STRICT } from './modules/samtools_sort'
@@ -105,7 +104,7 @@ workflow {
   def version_commands = [
     fastp        : 'fastp --version',
     fastqc       : 'fastqc --version',
-    bwa          : "bwa 2>&1 | grep -i '^Version'",
+    bwa          : "bwa 2>&1 | grep -i '^Version'; samtools --version | head -n 1",
     samtools     : 'samtools --version',
     mosdepth     : 'mosdepth --version',
     gencore      : 'gencore --version 2>&1',
@@ -158,10 +157,9 @@ workflow {
     }
   )
   BWA_MEM(FASTP.out.reads, ref_bundle_ch)
-  SAMTOOLS_VIEW(BWA_MEM.out.sam)
 
   SORT_PRE_UMI(
-    SAMTOOLS_VIEW.out.bam.map { sample_id, bam ->
+    BWA_MEM.out.bam.map { sample_id, bam ->
       tuple(sample_id, bam, "${sample_id}_002_st_sort.bam")
     }
   )
@@ -188,7 +186,7 @@ workflow {
   def consensus_stats_umi2_ch = channel.empty()
   def consensus_stats_strict_ch = channel.empty()
   if (params.consensus == 'fgbio') {
-    SAMTOOLS_FIXMATE(SAMTOOLS_VIEW.out.bam)
+    SAMTOOLS_FIXMATE(BWA_MEM.out.bam)
     FGBIO_COPY_UMI(SAMTOOLS_FIXMATE.out.bam, fgbio_umi_file_ch)
     FGBIO_GROUP_READS_BY_UMI(FGBIO_COPY_UMI.out.bam)
     FGBIO_COLLECT_DUPLEX_METRICS(FGBIO_GROUP_READS_BY_UMI.out.bam)

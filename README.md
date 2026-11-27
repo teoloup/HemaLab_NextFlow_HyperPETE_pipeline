@@ -15,7 +15,7 @@ This is the DSL2 Nextflow implementation of the HyperPETE hematology workflow.
 - `tests/`: unit tests for the merge and SV marking scripts, run with `python3 -m unittest discover -s tests`.
 - `conf/local_test.config`: resource caps for workstation test runs (`-profile docker,local_test`).
 - `assets/hyperpete_umis.txt`: the 16 KAPA HyperPETE UMIs, used by fgbio CorrectUmis.
-- `docs/pipeline_overview.dot`: simplified Graphviz overview of the workflow.
+- `docs/pipeline_metro.drawio`: metro-map overview of the workflow (draw.io source of `docs/pipeline_metro.svg`).
 - `multiqc_config.yaml`: MultiQC configuration.
 
 ## Run Example
@@ -166,19 +166,6 @@ the final BAMs. Its source is `docs/pipeline_metro.drawio`; edit it in draw.io
 
 ```bash
 drawio -x -f svg --svg-theme light -o docs/pipeline_metro.svg docs/pipeline_metro.drawio
-```
-
-The raw Nextflow DAG is very detailed, so this repository also includes a
-Graphviz overview with the main processes.
-
-![Pipeline overview](docs/pipeline_overview.svg)
-
-Render it with Graphviz:
-
-```bash
-dot -Tsvg docs/pipeline_overview.dot -o docs/pipeline_overview.svg
-dot -Tpdf docs/pipeline_overview.dot -o docs/pipeline_overview.pdf
-dot -Tpng docs/pipeline_overview.dot -o docs/pipeline_overview.png
 ```
 
 ## Important Output Cleanup

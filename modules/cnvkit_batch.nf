@@ -15,10 +15,14 @@ process CNVKIT_BATCH {
   path "stout_sterr/*", emit: logs
 
   script:
+  // CNVkit names its files after the BAM. A link named after the sample gives
+  // <sample>.cnr, <sample>.cns and so on, whatever the BAM is called.
   """
   mkdir -p cnvkit stout_sterr
+  [ "${bam}" = "${sample_id}.bam" ] || ln -s ${bam} ${sample_id}.bam
+  [ "${bai}" = "${sample_id}.bam.bai" ] || ln -s ${bai} ${sample_id}.bam.bai
   cnvkit batch \\
-    ${bam} \\
+    ${sample_id}.bam \\
     -r ${cnvkit_reference} \\
     --output-dir cnvkit \\
     --diagram --scatter -p ${task.cpus} \\

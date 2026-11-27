@@ -18,8 +18,8 @@ process CNVKIT_GENEMETRICS {
   mkdir -p cnvkit stout_sterr
   cp ${cnvkit_files} cnvkit/
   cnvkit genemetrics \\
-    cnvkit/${sample_id}*RG.cnr \\
-    -s cnvkit/${sample_id}*RG.cns \\
+    cnvkit/${sample_id}.cnr \\
+    -s cnvkit/${sample_id}.cns \\
     -t 0.5 \\
     -o cnvkit/${sample_id}_genemetrics_cnvkit.txt \\
     > stout_sterr/${sample_id}_cnvkit_genemetrics.out \\

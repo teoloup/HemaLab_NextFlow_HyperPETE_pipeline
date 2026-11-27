@@ -22,8 +22,9 @@ process BWA_MEM {
   // on the HPC, so HPC alignments stay as they were and other machines, such
   // as the local profile with 8 threads, now give the same alignment.
   // -R gives every read a read group with the sample name (SM), which GATK
-  // needs; fgbio's consensus reads take over its SM and LB. LB, PL and PU are
-  // the values of the GATK read-group step.
+  // needs. gencore keeps it on the consensus reads and fgbio takes over its SM
+  // and LB, so the BAMs need no later read-group step. LB, PL and PU are the
+  // values the GATK read-group step wrote before.
   def read_group = "@RG\\tID:1\\tSM:${sample_id}\\tLB:01\\tPL:Illumina_MiSeq\\tPU:AAAAAA"
   """
   mkdir -p stout_sterr

@@ -35,6 +35,8 @@ fi
 
 base_name=$(basename "$bam" .bam)
 sample="$base_name"
+sample="${sample%_004_umi_merged_strict_st_sort}"
+sample="${sample%_004_umi_merged_st_sort}"
 sample="${sample%_005_RG_strict}"
 sample="${sample%_005_RG}"
 sample="${sample%_RG_strict}"

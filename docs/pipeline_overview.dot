@@ -87,12 +87,8 @@ digraph HemaLab_HyperPETE_Nextflow {
 
     sort_umi2 [label="SORT_UMI2", fillcolor="#e3f4e8"];
     sort_strict [label="SORT_STRICT", fillcolor="#e3f4e8"];
-    index_umi2 [label="INDEX_UMI2", fillcolor="#e3f4e8"];
-    index_strict [label="INDEX_STRICT", fillcolor="#e3f4e8"];
-    add_rg_umi2 [label="ADD_RG_UMI2", fillcolor="#e3f4e8"];
-    add_rg_strict [label="ADD_RG_STRICT", fillcolor="#e3f4e8"];
-    index_rg_umi2 [label="INDEX_RG_UMI2", fillcolor="#e3f4e8"];
-    index_rg_strict [label="INDEX_RG_STRICT", fillcolor="#e3f4e8"];
+    index_umi2 [label="INDEX_UMI2\nfinal umi2 BAM", fillcolor="#e3f4e8"];
+    index_strict [label="INDEX_STRICT\nfinal strict BAM", fillcolor="#e3f4e8"];
   }
 
   subgraph cluster_qc_cnv {
@@ -224,8 +220,8 @@ digraph HemaLab_HyperPETE_Nextflow {
   index_pre_umi -> gencore_umi2 [label="--consensus gencore (default)"];
   index_pre_umi -> gencore_strict;
 
-  gencore_umi2 -> sort_umi2 -> index_umi2 -> add_rg_umi2 -> index_rg_umi2;
-  gencore_strict -> sort_strict -> index_strict -> add_rg_strict -> index_rg_strict;
+  gencore_umi2 -> sort_umi2 -> index_umi2;
+  gencore_strict -> sort_strict -> index_strict;
 
   samtools_view -> fgbio_copy_umi [label="--consensus fgbio", style=dashed];
   references -> fgbio_align_consensus;
@@ -234,37 +230,37 @@ digraph HemaLab_HyperPETE_Nextflow {
   fgbio_align_consensus -> fgbio_filter_umi2 -> sort_umi2;
   fgbio_align_consensus -> fgbio_filter_strict -> sort_strict;
   fgbio_group -> multiqc [label="fgbio metrics", style=dashed];
-  index_rg_umi2 -> fgbio_error_rate [label="--consensus fgbio", style=dashed];
-  index_rg_strict -> fgbio_error_rate [style=dashed];
+  index_umi2 -> fgbio_error_rate [label="--consensus fgbio", style=dashed];
+  index_strict -> fgbio_error_rate [style=dashed];
   fgbio_error_rate -> multiqc [label="fgbio error rates", style=dashed];
 
-  index_rg_umi2 -> mosdepth_after;
-  index_rg_umi2 -> cnvkit_batch -> cnvkit_genemetrics -> cnvkit_scatter;
+  index_umi2 -> mosdepth_after;
+  index_umi2 -> cnvkit_batch -> cnvkit_genemetrics -> cnvkit_scatter;
 
-  index_rg_umi2 -> mutect_umi2 -> filter_mutect_umi2 -> norm_mutect_umi2;
-  index_rg_strict -> mutect_strict -> filter_mutect_strict -> norm_mutect_strict;
+  index_umi2 -> mutect_umi2 -> filter_mutect_umi2 -> norm_mutect_umi2;
+  index_strict -> mutect_strict -> filter_mutect_strict -> norm_mutect_strict;
   mutect_umi2 -> orientation_umi2 -> filter_mutect_umi2;
   mutect_strict -> orientation_strict -> filter_mutect_strict;
 
   // VarDict and LoFreq read the clipped BAMs; the dashed edges are the
   // unclipped BAMs they get with --clip_overlaps false.
-  index_rg_umi2 -> clip_umi2;
+  index_umi2 -> clip_umi2;
   references -> clip_umi2;
   clip_umi2 -> vardict_umi2 -> norm_vardict_umi2;
   clip_umi2 -> lofreq_umi2 -> norm_lofreq_umi2;
-  index_rg_umi2 -> vardict_umi2 [style=dashed];
-  index_rg_umi2 -> lofreq_umi2 [style=dashed];
-  index_rg_strict -> clip_strict;
+  index_umi2 -> vardict_umi2 [style=dashed];
+  index_umi2 -> lofreq_umi2 [style=dashed];
+  index_strict -> clip_strict;
   references -> clip_strict;
   clip_strict -> vardict_strict -> norm_vardict_strict;
   clip_strict -> lofreq_strict -> norm_lofreq_strict;
-  index_rg_strict -> vardict_strict [style=dashed];
-  index_rg_strict -> lofreq_strict [style=dashed];
+  index_strict -> vardict_strict [style=dashed];
+  index_strict -> lofreq_strict [style=dashed];
 
   call_regions -> manta_umi2;
   call_regions -> manta_strict;
-  index_rg_umi2 -> manta_umi2;
-  index_rg_strict -> manta_strict;
+  index_umi2 -> manta_umi2;
+  index_strict -> manta_strict;
   manta_umi2 -> sample_outputs [label="tumorSV VCF", style=dashed];
   manta_strict -> sample_outputs [label="tumorSV VCF", style=dashed];
   manta_umi2 -> mark_sv_artifacts;
@@ -285,7 +281,7 @@ digraph HemaLab_HyperPETE_Nextflow {
   bgzip_final -> make_vcf_list -> mark_artifacts -> convert_marked -> table_marked -> add_dpaf_marked;
 
   add_dpaf_final -> stats_summary;
-  index_rg_umi2 -> stats_summary;
+  index_umi2 -> stats_summary;
   mosdepth_before -> stats_summary;
   flagstat -> stats_summary;
 
@@ -313,8 +309,8 @@ digraph HemaLab_HyperPETE_Nextflow {
   norm_mutect_strict -> sample_outputs;
   norm_vardict_umi2 -> sample_outputs;
   norm_vardict_strict -> sample_outputs;
-  index_rg_umi2 -> sample_outputs;
-  index_rg_strict -> sample_outputs;
+  index_umi2 -> sample_outputs;
+  index_strict -> sample_outputs;
 
   multiqc -> pipeline_reports;
 }

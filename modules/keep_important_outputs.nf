@@ -69,12 +69,12 @@ EOF
       ! -name '*_norm_VarDict0.01.vcf.gz.tbi' \\
       ! -name '*_006_Mutect_bamout_strict.bam' \\
       ! -name '*_006_Mutect_bamout_strict.bam.bai' \\
-      ! -name '*_005_RG.bam.bai' \\
-      ! -name '*_005_RG.bam' \\
+      ! -name '*_004_umi_merged_st_sort.bam.bai' \\
+      ! -name '*_004_umi_merged_st_sort.bam' \\
       ! -name '*_norm_VarDict0.01_strict.vcf.gz' \\
       ! -name '*_norm_VarDict0.01_strict.vcf.gz.tbi' \\
-      ! -name '*_005_RG_strict.bam.bai' \\
-      ! -name '*_005_RG_strict.bam' \\
+      ! -name '*_004_umi_merged_strict_st_sort.bam.bai' \\
+      ! -name '*_004_umi_merged_strict_st_sort.bam' \\
       ! -name '*_norm_LoFreq.vcf.gz' \\
       ! -name '*_norm_LoFreq.vcf.gz.tbi' \\
       ! -name '*_norm_LoFreq_strict.vcf.gz' \\

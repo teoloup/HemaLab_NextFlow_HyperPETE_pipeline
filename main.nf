@@ -13,8 +13,6 @@ include { SAMTOOLS_SORT as SORT_STRICT } from './modules/samtools_sort'
 include { SAMTOOLS_INDEX as INDEX_PRE_UMI } from './modules/samtools_index'
 include { SAMTOOLS_INDEX as INDEX_UMI2 } from './modules/samtools_index'
 include { SAMTOOLS_INDEX as INDEX_STRICT } from './modules/samtools_index'
-include { SAMTOOLS_INDEX as INDEX_RG_UMI2 } from './modules/samtools_index'
-include { SAMTOOLS_INDEX as INDEX_RG_STRICT } from './modules/samtools_index'
 include { SAMTOOLS_FLAGSTAT } from './modules/samtools_flagstat'
 include { MOSDEPTH as MOSDEPTH_BEFORE } from './modules/mosdepth'
 include { MOSDEPTH as MOSDEPTH_AFTER } from './modules/mosdepth'
@@ -32,8 +30,6 @@ include { FGBIO_FILTER_CONSENSUS as FILTER_CONSENSUS_UMI2 } from './modules/fgbi
 include { FGBIO_FILTER_CONSENSUS as FILTER_CONSENSUS_STRICT } from './modules/fgbio_filter_consensus'
 include { FGBIO_ERROR_RATE as FGBIO_ERROR_RATE_UMI2 } from './modules/fgbio_error_rate'
 include { FGBIO_ERROR_RATE as FGBIO_ERROR_RATE_STRICT } from './modules/fgbio_error_rate'
-include { GATK_ADD_RG as ADD_RG_UMI2 } from './modules/gatk_add_rg'
-include { GATK_ADD_RG as ADD_RG_STRICT } from './modules/gatk_add_rg'
 include { GATK_MUTECT2 as MUTECT_UMI2 } from './modules/gatk_mutect2'
 include { GATK_MUTECT2 as MUTECT_STRICT } from './modules/gatk_mutect2'
 include { GATK_LEARN_READ_ORIENTATION as LEARN_ORIENTATION_UMI2 } from './modules/gatk_learn_read_orientation'
@@ -265,34 +261,23 @@ workflow {
       tuple(sample_id, bam, "${sample_id}_004_umi_merged_strict_st_sort.bam")
     }
   )
+  // The indexed consensus BAMs are the final BAMs of each UMI mode. Their read
+  // group comes from bwa (-R), and gencore and fgbio keep it.
   INDEX_UMI2(SORT_UMI2.out.bam)
   INDEX_STRICT(SORT_STRICT.out.bam)
-
-  ADD_RG_UMI2(
-    INDEX_UMI2.out.indexed_bam.map { sample_id, bam, bai ->
-      tuple(sample_id, bam, 'umi2', "${sample_id}_005_RG.bam")
-    }
-  )
-  ADD_RG_STRICT(
-    INDEX_STRICT.out.indexed_bam.map { sample_id, bam, bai ->
-      tuple(sample_id, bam, 'strict', "${sample_id}_005_RG_strict.bam")
-    }
-  )
-  INDEX_RG_UMI2(ADD_RG_UMI2.out.bam)
-  INDEX_RG_STRICT(ADD_RG_STRICT.out.bam)
 
   // fgbio QC of the final consensus BAMs: error rate per read position and
   // substitution type, inside the panel and away from the germline
   // resource's sites. The files go to MultiQC with the other fgbio metrics.
   if (params.consensus == 'fgbio') {
     FGBIO_ERROR_RATE_UMI2(
-      INDEX_RG_UMI2.out.indexed_bam.map { sample_id, bam, bai -> tuple(sample_id, bam, bai, 'umi2') },
+      INDEX_UMI2.out.indexed_bam.map { sample_id, bam, bai -> tuple(sample_id, bam, bai, 'umi2') },
       ref_bundle_ch,
       bed_ch,
       germline_ch
     )
     FGBIO_ERROR_RATE_STRICT(
-      INDEX_RG_STRICT.out.indexed_bam.map { sample_id, bam, bai -> tuple(sample_id, bam, bai, 'strict') },
+      INDEX_STRICT.out.indexed_bam.map { sample_id, bam, bai -> tuple(sample_id, bam, bai, 'strict') },
       ref_bundle_ch,
       bed_ch,
       germline_ch
@@ -302,7 +287,7 @@ workflow {
   }
 
   MOSDEPTH_AFTER(
-    INDEX_RG_UMI2.out.indexed_bam.map { sample_id, bam, bai ->
+    INDEX_UMI2.out.indexed_bam.map { sample_id, bam, bai ->
       tuple(sample_id, bam, bai, '005_after_gencore')
     },
     bed_ch
@@ -313,24 +298,24 @@ workflow {
   // BAMs in which fgbio ClipBam has clipped the overlaps. Mutect2 already
   // counts each pair once, and Manta, CNVkit and the coverage stats keep the
   // unclipped BAMs.
-  def vd_lf_umi2_bam_ch = INDEX_RG_UMI2.out.indexed_bam
-  def vd_lf_strict_bam_ch = INDEX_RG_STRICT.out.indexed_bam
+  def vd_lf_umi2_bam_ch = INDEX_UMI2.out.indexed_bam
+  def vd_lf_strict_bam_ch = INDEX_STRICT.out.indexed_bam
   if (params.clip_overlaps) {
     SORT_BY_NAME_UMI2(
-      INDEX_RG_UMI2.out.indexed_bam.map { sample_id, bam, bai -> tuple(sample_id, bam, bai, 'umi2') }
+      INDEX_UMI2.out.indexed_bam.map { sample_id, bam, bai -> tuple(sample_id, bam, bai, 'umi2') }
     )
     SORT_BY_NAME_STRICT(
-      INDEX_RG_STRICT.out.indexed_bam.map { sample_id, bam, bai -> tuple(sample_id, bam, bai, 'strict') }
+      INDEX_STRICT.out.indexed_bam.map { sample_id, bam, bai -> tuple(sample_id, bam, bai, 'strict') }
     )
     CLIP_OVERLAPS_UMI2(
       SORT_BY_NAME_UMI2.out.bam.map { sample_id, bam, mode ->
-        tuple(sample_id, bam, mode, "${sample_id}_005_RG_clipped.bam")
+        tuple(sample_id, bam, mode, "${sample_id}_005_clipped.bam")
       },
       ref_bundle_ch
     )
     CLIP_OVERLAPS_STRICT(
       SORT_BY_NAME_STRICT.out.bam.map { sample_id, bam, mode ->
-        tuple(sample_id, bam, mode, "${sample_id}_005_RG_strict_clipped.bam")
+        tuple(sample_id, bam, mode, "${sample_id}_005_strict_clipped.bam")
       },
       ref_bundle_ch
     )
@@ -339,7 +324,7 @@ workflow {
   }
 
   MUTECT_UMI2(
-    INDEX_RG_UMI2.out.indexed_bam.map { sample_id, bam, bai ->
+    INDEX_UMI2.out.indexed_bam.map { sample_id, bam, bai ->
       tuple(sample_id, bam, bai, 'umi2', "${sample_id}_006_Mutect.vcf.gz", "${sample_id}_006_Mutect_bamout.bam")
     },
     ref_bundle_ch,
@@ -348,7 +333,7 @@ workflow {
     germline_ch
   )
   MUTECT_STRICT(
-    INDEX_RG_STRICT.out.indexed_bam.map { sample_id, bam, bai ->
+    INDEX_STRICT.out.indexed_bam.map { sample_id, bam, bai ->
       tuple(sample_id, bam, bai, 'strict', "${sample_id}_006_Mutect_strict.vcf.gz", "${sample_id}_006_Mutect_bamout_strict.bam")
     },
     ref_bundle_ch,
@@ -483,17 +468,17 @@ workflow {
     def call_regions_ch = PREPARE_CALL_REGIONS.out.regions
     // fgbio duplex consensus bases reach Q90, but Manta reads qualities only up
     // to Q70, so in fgbio mode Manta gets a copy with capped qualities.
-    def manta_umi2_bam_ch = INDEX_RG_UMI2.out.indexed_bam
-    def manta_strict_bam_ch = INDEX_RG_STRICT.out.indexed_bam
+    def manta_umi2_bam_ch = INDEX_UMI2.out.indexed_bam
+    def manta_strict_bam_ch = INDEX_STRICT.out.indexed_bam
     if (params.consensus == 'fgbio') {
       CAP_QUALITY_UMI2(
-        INDEX_RG_UMI2.out.indexed_bam.map { sample_id, bam, bai ->
-          tuple(sample_id, bam, bai, 'umi2', "${sample_id}_005_RG_q70.bam")
+        INDEX_UMI2.out.indexed_bam.map { sample_id, bam, bai ->
+          tuple(sample_id, bam, bai, 'umi2', "${sample_id}_005_q70.bam")
         }
       )
       CAP_QUALITY_STRICT(
-        INDEX_RG_STRICT.out.indexed_bam.map { sample_id, bam, bai ->
-          tuple(sample_id, bam, bai, 'strict', "${sample_id}_005_RG_strict_q70.bam")
+        INDEX_STRICT.out.indexed_bam.map { sample_id, bam, bai ->
+          tuple(sample_id, bam, bai, 'strict', "${sample_id}_005_strict_q70.bam")
         }
       )
       manta_umi2_bam_ch = CAP_QUALITY_UMI2.out.indexed_bam
@@ -594,7 +579,7 @@ workflow {
 
     STATS_SUMMARY(
       ADD_DPAF_FINAL.out.csv
-        .join(INDEX_RG_UMI2.out.indexed_bam)
+        .join(INDEX_UMI2.out.indexed_bam)
         .join(MOSDEPTH_BEFORE.out.stats)
         .join(SAMTOOLS_FLAGSTAT.out.stats)
         .map { sample_id, csv, mode, bam, bai, mosdepth_files, flagstat_files ->
@@ -606,7 +591,7 @@ workflow {
   }
 
   if (!params.skip_cnvkit) {
-    CNVKIT_BATCH(INDEX_RG_UMI2.out.indexed_bam, cnvkit_ref_ch)
+    CNVKIT_BATCH(INDEX_UMI2.out.indexed_bam, cnvkit_ref_ch)
     CNVKIT_GENEMETRICS(CNVKIT_BATCH.out.cnvkit_files)
     CNVKIT_SCATTER(CNVKIT_GENEMETRICS.out.cnvkit_files)
     cnvkit_plots_ch = CNVKIT_SCATTER.out.plots

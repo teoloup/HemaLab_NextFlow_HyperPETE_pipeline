@@ -40,7 +40,7 @@ plt.close(fig)
 PY
   }
 
-  awk 'NR > 1 { print \$1 }' cnvkit/${sample_id}_005_RG.cnr | sort -u > cnvkit/${sample_id}_cnvkit_chromosomes.txt
+  awk 'NR > 1 { print \$1 }' cnvkit/${sample_id}.cnr | sort -u > cnvkit/${sample_id}_cnvkit_chromosomes.txt
   : > stout_sterr/${sample_id}_cnvkit_scatter_summary.out
 
   for chr_num in \$(seq 1 22); do
@@ -49,21 +49,21 @@ PY
       if grep -Fxq "\${chr_num}" cnvkit/${sample_id}_cnvkit_chromosomes.txt; then
         chr="\${chr_num}"
       else
-        echo "Skipping chr\${chr_num}: no bins found in ${sample_id}_005_RG.cnr" \
+        echo "Skipping chr\${chr_num}: no bins found in ${sample_id}.cnr" \
           > stout_sterr/${sample_id}_cnvkit_scatter_chr\${chr_num}.out
         touch stout_sterr/${sample_id}_cnvkit_scatter_chr\${chr_num}.err
         make_placeholder_plot \
           cnvkit/${sample_id}_chr\${chr_num}.png \
           "${sample_id} chr\${chr_num}" \
-          "No CNVkit bins were found for this chromosome in ${sample_id}_005_RG.cnr."
+          "No CNVkit bins were found for this chromosome in ${sample_id}.cnr."
         echo "SKIPPED chr\${chr_num} no_bins" >> stout_sterr/${sample_id}_cnvkit_scatter_summary.out
         continue
       fi
     fi
 
     cnvkit scatter \\
-      cnvkit/${sample_id}_005_RG.cnr \\
-      -s cnvkit/${sample_id}_005_RG.cns \\
+      cnvkit/${sample_id}.cnr \\
+      -s cnvkit/${sample_id}.cns \\
       -c \${chr} \\
       --by-bin \\
       -o cnvkit/${sample_id}_chr\${chr_num}.png \\
@@ -84,8 +84,8 @@ PY
   done
 
   cnvkit scatter \\
-    cnvkit/${sample_id}_005_RG.cnr \\
-    -s cnvkit/${sample_id}_005_RG.cns \\
+    cnvkit/${sample_id}.cnr \\
+    -s cnvkit/${sample_id}.cns \\
     -o cnvkit/${sample_id}_all_chromosomes_scatter.pdf \\
     > stout_sterr/${sample_id}_cnvkit_scatter_all.out \\
     2> stout_sterr/${sample_id}_cnvkit_scatter_all.err || {

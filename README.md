@@ -32,6 +32,19 @@ nextflow run main.nf \
 
 Switch runtime with `-profile singularity` or `-profile apptainer`.
 
+## Alignment
+
+fastp trims the reads and `--aligner` picks the aligner:
+
+- `bwa` (default): bwa mem 0.7.17, piped into `samtools view` in the same image, so no SAM file is written.
+- `bwa-mem3`: [bwa-mem3](https://bwa-mem3.readthedocs.io/en/latest/), Fulcrum Genomics' faster successor of bwa-mem2, with the same command line. It writes the BAM itself (`--bam=1`), so no samtools runs.
+
+Both align the raw reads with `-M`, `-K 160000000` (batches of a fixed 160 Mbp, so the result does not depend on the thread count) and `-R` with the sample's read group, and both write `<sample>_001_view.bam`. With `--consensus fgbio`, the same aligner also aligns the consensus reads.
+
+On a test sample, bwa-mem3 0.18.0 wrote the same records as bwa 0.7.17, with two tags added: `MQ` (the mate's mapping quality) and bwa-mem3's own `HN`. The calls of both consensus routes were the same, and the alignment took about half the time. The pipeline keeps bwa-mem3's default output; `--compat=bwa-mem2` would drop the two tags and give bwa's records byte for byte.
+
+bwa-mem3 has its own index: `<prefix>.bwt.2bit.64` with `.amb`, `.ann` and `.pac`. For the same FASTA the last three are byte-identical to bwa's, so the two indexes can share a folder: next to a bwa index, `bwa-mem3 index <ref_file>` only adds `<ref_file>.bwt.2bit.64` (10 GB for hg38). `--bwamem3_index` gives another prefix (default: `--ref_file`). With bwa-mem3 the bwa index files are not needed. For hg38, bwa-mem3 holds about 10 GB of index in memory (about 14.5 GB with 16 threads) and needs a CPU with AVX2.
+
 ## UMI Consensus
 
 Each sample gets two consensus BAMs: umi2 (molecules seen in at least 2 read pairs) and strict (duplex only, both strands seen). `--consensus` picks the tool:
@@ -43,11 +56,11 @@ Both tools start from the same fastp-trimmed alignment. fastp cuts the 3-base UM
 
 The fgbio path runs these steps:
 
-1. `samtools fixmate` adds the mate's mapping quality (`MQ`), which `GroupReadsByUmi` needs and bwa does not write. It runs on bwa's output, where the reads of a pair are still next to each other. The read group with the sample name comes from bwa (`-R`), and the consensus reads inherit it.
+1. `samtools fixmate` adds the mate's mapping quality (`MQ`), which `GroupReadsByUmi` needs and bwa does not write (bwa-mem3 does; fixmate runs with both). It runs on the aligner's output, where the reads of a pair are still next to each other. The read group with the sample name comes from the aligner (`-R`), and the consensus reads inherit it.
 2. `CopyUmiFromReadName --umi-delimiter _` copies the UMI pair from the read name into `RX` (`AAT_GTC` becomes `AAT-GTC`).
 3. `CorrectUmis` keeps a read pair only when both 3-base UMIs are on the kit list, `assets/hyperpete_umis.txt` (the 16 UMIs of the KAPA HyperPETE guide). The 16 UMIs differ in at least 2 positions, so a UMI with one sequencing error is equally close to several kit UMIs; CorrectUmis drops such pairs instead of guessing.
 4. `GroupReadsByUmi --strategy Paired` groups both strands of each molecule. It drops secondary and supplementary records, so the `bwa mem -M` of the shared alignment does not matter here.
-5. `CallDuplexConsensusReads` runs once (`--fgbio_consensus_args`). Its reads are unaligned, so `bwa mem -p -K 150000000 -Y` and `ZipperBams` align them again; `-Y` soft-clips supplementary alignments, which keeps the per-base consensus tags in step with the bases.
+5. `CallDuplexConsensusReads` runs once (`--fgbio_consensus_args`). Its reads are unaligned, so `bwa mem -p -K 150000000 -Y` (or bwa-mem3 with the same options) and `ZipperBams` align them again; `-Y` soft-clips supplementary alignments, which keeps the per-base consensus tags in step with the bases.
 6. `FilterConsensusReads` runs once per mode:
 
 | Mode | Parameter | Default |
@@ -112,6 +125,15 @@ nextflow run main.nf \
 Keep the repository checked out with LF line endings (`.gitattributes` enforces this): bash inside the containers fails on CRLF scripts.
 
 The profile runs containers as the WSL user with root's group added, so the work folder can be deleted without root while gencore can still open its binary.
+
+bwa-mem3's hg38 index needs about 9.9 GiB of memory, more than WSL has free there. Local runs use a copy with a coarser suffix-array sampling, made with `bwa-mem3 re-sa -u 6`: one sample in 64 instead of 8, the same alignments with slower position lookups, and 6.7 GB on disk. It peaks at about 9 GiB with 8 threads, and the profile gives bwa-mem3 all of the executor's memory, so it runs alone:
+
+```bash
+mkdir /mnt/e/bwa3_u6
+cp hg38.filtered.fa.bwt.2bit.64 hg38.filtered.fa.amb hg38.filtered.fa.ann hg38.filtered.fa.pac /mnt/e/bwa3_u6/
+bwa-mem3 re-sa -u 6 /mnt/e/bwa3_u6/hg38.filtered.fa
+nextflow run main.nf -profile docker,local_test ... --aligner bwa-mem3 --bwamem3_index /mnt/e/bwa3_u6/hg38.filtered.fa
+```
 
 For a small local germline resource, subset gnomAD on the HPC with both panel BEDs. The primary targets reach up to 919 bp outside the capture regions in 14 places, so a capture-only subset misses some sites:
 

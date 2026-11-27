@@ -782,34 +782,49 @@ def helpMessage() {
   ============================================================
   Usage:
     nextflow run main.nf [options] -profile <profile>
+    nextflow run main.nf --help        show this message
+
+  Flow:
+    fastp -> bwa mem (piped into samtools view) -> UMI consensus, two BAMs
+    per sample (umi2: molecules with 2 or more reads; strict: duplex only)
+    -> Mutect2, VarDict, LoFreq and Manta on both -> one merged VCF
+    -> annotation, artifact marking, CNVkit, MultiQC.
+    Final BAMs: <sample>_004_umi_merged_st_sort.bam and
+    <sample>_004_umi_merged_strict_st_sort.bam, with indexes.
 
   Required arguments:
     --fastq_dir            Directory with paired FASTQ files (*_R1/_R2*.fastq.gz)
     --bed_file             Target regions BED file
     --ref_file             Reference FASTA (expects .amb .ann .bwt .pac .sa .fai and a .dict alongside it)
-    --annovar_dbs_dir      ANNOVAR humandb directory (not needed with --skip_annotation)
-    --pon_umi2             Panel of Normals VCF for UMI2 mode (needs matching .tbi or .idx)
-    --pon_umi4             Panel of Normals VCF for UMI4/strict mode (needs matching .tbi or .idx)
+    --pon_umi2             Panel of Normals VCF for umi2 mode (needs matching .tbi or .idx)
+    --pon_umi4             Panel of Normals VCF for strict (UMI4) mode (needs matching .tbi or .idx)
     --germline_resource    Germline resource VCF, e.g. gnomAD (needs matching .tbi or .idx)
+    --annovar_dbs_dir      ANNOVAR humandb directory (not needed with --skip_annotation)
     --cnvkit_reference     CNVkit reference .cnn file (not needed with --skip_cnvkit)
 
   UMI consensus:
     --consensus            gencore (default) or fgbio
+    gencore route:
+    --umi_thr              Reads a molecule needs for a umi2 consensus read (default: 2)
+    fgbio route:
     --fgbio_umi_file       Known UMIs, one per line (default: assets/hyperpete_umis.txt)
     --fgbio_consensus_args Options for CallDuplexConsensusReads
-    --fgbio_umi2_filter    FilterConsensusReads options for the umi2 BAM
-    --fgbio_strict_filter  FilterConsensusReads options for the strict BAM
+                           (default: --min-reads 2 1 0 --min-input-base-quality 20)
+    --fgbio_umi2_filter    FilterConsensusReads options for the umi2 BAM (default: --min-reads 2 1 0
+                           --min-base-quality 30 --max-base-error-rate 0.2)
+    --fgbio_strict_filter  FilterConsensusReads options for the strict BAM (default: --min-reads 2 1 1
+                           --min-base-quality 30 --max-base-error-rate 0.1 --require-single-strand-agreement true)
 
-  Variant calling:
+  Variant calling and merge:
     --min_pass_callers     Callers that must report PASS for the merged FILTER=PASS (default: 2)
-    --veto_filters         Caller filters that block PASS anyway (default: panel_of_normals)
+    --veto_filters         Caller filters that block PASS anyway, comma-separated (default: panel_of_normals)
     --require_umi2_call    PASS also needs a call in umi2 mode; strict-only calls get StrictOnly (default: true)
     --clip_overlaps        Clip overlapping mates for VarDict and LoFreq, so a molecule counts once (default: true)
     --lofreq_source_quality  LoFreq source quality, with known sites from the germline resource (default: true)
     --sv_artifact_threshold  Batch fraction that marks a recurrent Manta SV (default: 0.5)
     --sv_artifact_window     Extra bp allowed between matching SV breakpoints (default: 10)
 
-  Optional stages (all run by default):
+  Optional stages (all run by default; true skips the stage):
     --skip_lofreq          Do not run LoFreq (the merge then uses Mutect2 and VarDict only)
     --skip_manta           Do not run Manta
     --skip_cnvkit          Do not run CNVkit
@@ -817,15 +832,18 @@ def helpMessage() {
     --skip_mark_artifacts  Do not run cohort artifact marking (small variants and Manta SVs)
     --skip_multiqc         Do not run MultiQC
 
-  Optional arguments:
+  Output and run settings:
     --outdir               Output directory (default: results)
     --work_dir             Nextflow work directory (default: <outdir>/work)
-    --cleanup_work         Delete work directory after a successful run (default: false)
-    --keep_important       Keep only curated key outputs, prune the rest (default: false)
-    --multiqc_config       Path to a custom MultiQC config (default: bundled multiqc_config.yaml)
-    --ref_dict             Sequence dictionary (default: derived from --ref_file by replacing .fa/.fasta with .dict)
-    --umi_thr              UMI grouping threshold passed to gencore (default: 2)
     --publish_mode         Nextflow publishDir mode (default: copy)
+    --keep_important       After a successful run, keep only the key outputs of each sample (default: false;
+                           --keep-important works too)
+    --cleanup_work         Delete the work directory after a successful run (default: false)
+    --multiqc_config       Custom MultiQC config (default: the bundled multiqc_config.yaml)
+    --ref_dict             Sequence dictionary (default: --ref_file with .fa/.fasta replaced by .dict)
+
+  Container images:
+    Pinned by digest in conf/containers.config (params.containers).
 
   Execution profiles (-profile):
     docker | singularity | apptainer | slurm   (combine, e.g. -profile singularity,slurm)
